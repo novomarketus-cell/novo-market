@@ -19,3 +19,22 @@ export const withLineQty = (lines, key, qty, make) => {
   if (lines.some(l => l.id === key)) return lines.map(l => (l.id === key ? { ...l, qty } : l));
   return [...lines, make(qty)];
 };
+
+// Shortfall that should block an order edit: only when the edit changes that product's quantity,
+// so an older order that already has fewer than the minimum can still change its other items.
+export const editShortfall = (product, oldLines, newLines) =>
+  productQty(product.id, oldLines) === productQty(product.id, newLines) ? 0 : minShortfall(product, newLines);
+
+// One row per flavor for the detail page's steppers. A sold-out flavor keeps its quantity so it can still be removed,
+// and a cart line whose flavor no longer exists gets its own row (orphan) instead of vanishing from the list.
+export const flavorRows = (product, lines) => {
+  const mine = lines.filter(l => pidOf(l) === product.id);
+  const rows = (product.variants || []).map(v => {
+    const cap = Math.max(Number(v.stock ?? 0) || 0, 0);
+    return { variant: v, label: v.label, q: mine.find(l => l.variant === v.label)?.qty || 0, cap, sold: cap <= 0, left: cap > 0 && cap <= 10 ? cap : 0 };
+  });
+  for (const l of mine) {
+    if (!rows.some(r => r.label === l.variant)) rows.push({ variant: null, label: l.variant || "", q: l.qty, cap: 0, sold: true, left: 0, orphan: true });
+  }
+  return rows;
+};
