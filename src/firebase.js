@@ -156,17 +156,34 @@ export async function deductStockTransaction(items) {
       if (!snap.exists()) {
         throw new Error(`PRODUCT_NOT_FOUND:${r.item.name || r.item.id}`);
       }
-      const current = snap.data().stock || 0;
-      if (current < r.item.qty) {
-        throw new Error(
-          `INSUFFICIENT_STOCK:${r.item.name || r.item.id}:${current}`
-        );
+      const data = snap.data();
+      if (r.item.variant && data.variants) {
+        // Variant-level stock
+        const vIdx = data.variants.findIndex(v => v.label === r.item.variant);
+        if (vIdx === -1) throw new Error(`VARIANT_NOT_FOUND:${r.item.variant}`);
+        const vStock = data.variants[vIdx].stock || 0;
+        if (vStock < r.item.qty) {
+          throw new Error(`INSUFFICIENT_STOCK:${r.item.name || r.item.id} (${r.item.variant}):${vStock}`);
+        }
+        snaps.push({ ref: r.ref, data, vIdx, current: vStock, qty: r.item.qty, isVariant: true });
+      } else {
+        // Product-level stock
+        const current = data.stock || 0;
+        if (current < r.item.qty) {
+          throw new Error(`INSUFFICIENT_STOCK:${r.item.name || r.item.id}:${current}`);
+        }
+        snaps.push({ ref: r.ref, current, qty: r.item.qty, isVariant: false });
       }
-      snaps.push({ ref: r.ref, current, qty: r.item.qty });
     }
     // Then write
     for (const s of snaps) {
-      transaction.update(s.ref, { stock: s.current - s.qty });
+      if (s.isVariant) {
+        const updatedVariants = [...s.data.variants];
+        updatedVariants[s.vIdx] = { ...updatedVariants[s.vIdx], stock: s.current - s.qty };
+        transaction.update(s.ref, { variants: updatedVariants });
+      } else {
+        transaction.update(s.ref, { stock: s.current - s.qty });
+      }
     }
   });
 }
@@ -174,7 +191,7 @@ export async function deductStockTransaction(items) {
 // ═══════════════════════════════════════════
 // ATOMIC STOCK RESTORATION (reverse of deduction)
 // ═══════════════════════════════════════════
-// items: [{ id, qty }]
+// items: [{ id, qty, variant? }]
 export async function restoreStockTransaction(items) {
   if (!items || items.length === 0) return;
   await runTransaction(db, async (transaction) => {
@@ -186,11 +203,25 @@ export async function restoreStockTransaction(items) {
     for (const r of refs) {
       const snap = await transaction.get(r.ref);
       if (!snap.exists()) continue; // product may have been deleted
-      const current = snap.data().stock || 0;
-      snaps.push({ ref: r.ref, current, qty: r.item.qty });
+      const data = snap.data();
+      if (r.item.variant && data.variants) {
+        const vIdx = data.variants.findIndex(v => v.label === r.item.variant);
+        if (vIdx === -1) continue; // variant may have been removed
+        const vStock = data.variants[vIdx].stock || 0;
+        snaps.push({ ref: r.ref, data, vIdx, current: vStock, qty: r.item.qty, isVariant: true });
+      } else {
+        const current = data.stock || 0;
+        snaps.push({ ref: r.ref, current, qty: r.item.qty, isVariant: false });
+      }
     }
     for (const s of snaps) {
-      transaction.update(s.ref, { stock: s.current + s.qty });
+      if (s.isVariant) {
+        const updatedVariants = [...s.data.variants];
+        updatedVariants[s.vIdx] = { ...updatedVariants[s.vIdx], stock: s.current + s.qty };
+        transaction.update(s.ref, { variants: updatedVariants });
+      } else {
+        transaction.update(s.ref, { stock: s.current + s.qty });
+      }
     }
   });
 }
@@ -214,17 +245,28 @@ export async function deleteOrderWithRestock(docId, items) {
 // ═══════════════════════════════════════════
 // ADJUST STOCK FOR ORDER EDITS
 // ═══════════════════════════════════════════
-// oldItems & newItems: [{ id, qty }]
+// oldItems & newItems: [{ id, qty, variant? }]
 // Calculates diff and deducts/restores accordingly
+// Uses composite key (id + variant) so variant items are tracked separately
 export async function adjustStockForOrderEdit(oldItems, newItems) {
+  const keyOf = (it) => it.variant ? `${it.id}__${it.variant}` : it.id;
+  const meta = {}; // key -> { id, variant }
   const diff = {};
-  for (const it of oldItems) diff[it.id] = -(it.qty || 0);
-  for (const it of newItems) diff[it.id] = (diff[it.id] || 0) + (it.qty || 0);
+  for (const it of oldItems) {
+    const k = keyOf(it);
+    meta[k] = { id: it.id, variant: it.variant };
+    diff[k] = -(it.qty || 0);
+  }
+  for (const it of newItems) {
+    const k = keyOf(it);
+    meta[k] = { id: it.id, variant: it.variant };
+    diff[k] = (diff[k] || 0) + (it.qty || 0);
+  }
   const toDeduct = [];
   const toRestore = [];
-  for (const [id, delta] of Object.entries(diff)) {
-    if (delta > 0) toDeduct.push({ id, qty: delta });
-    if (delta < 0) toRestore.push({ id, qty: -delta });
+  for (const [k, delta] of Object.entries(diff)) {
+    if (delta > 0) toDeduct.push({ id: meta[k].id, variant: meta[k].variant, qty: delta });
+    if (delta < 0) toRestore.push({ id: meta[k].id, variant: meta[k].variant, qty: -delta });
   }
   if (toRestore.length > 0) await restoreStockTransaction(toRestore);
   if (toDeduct.length > 0) await deductStockTransaction(toDeduct);
