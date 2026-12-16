@@ -28,7 +28,8 @@ React와 Firebase를 기반으로 한 아기 음식/이유식 전문 이커머�
    - 150달러(`FREE_SHIP`) 이상 구매 시 무료 배송.
 3. **가격 계산 (Pricing):**
    - 일반 가격(`price`), 세일 가격(`salePrice`), 수량별 할인 가격(`tiered`)이 존재합니다.
-   - 가격 계산 시 반드시 제공된 헬퍼 함수 `basePrice()`와 `tieredPrice()`를 사용하세요.
+   - 가격 계산 시 반드시 제공된 헬퍼 함수 `basePrice()`와 `tieredPrice()`를 사용하세요. 두 함수는 `src/pricing.js`에 있습니다.
+   - 장바구니·주문 줄의 단가는 `lineUnitPrice(product, line, lines)`로 계산합니다. 상품에 `mixMatch: true`가 있으면 같은 상품의 옵션(맛) 수량을 합쳐 할인 구간을 정합니다. 테스트: `npm test`.
 
 ## 4. Claude 코딩 가이드라인
 - **Do not break existing flow:** 기존의 `useEffect` 구독 모델이나 Firebase CRUD 함수 명칭을 임의로 변경하지 마세요.

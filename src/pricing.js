@@ -1,0 +1,49 @@
+// Price helpers shared by the customer page. Pure functions: no React, no Firebase.
+
+export const basePrice = p => {
+  if (p.sale && p.salePrice > 0) return p.salePrice;
+  return p.price || 0;
+};
+
+export const tieredPrice = (p, qty) => {
+  if (!p.tiered || !p.tiered.length) return basePrice(p);
+  const sorted = [...p.tiered].sort((a, b) => Number(b.qty) - Number(a.qty));
+  for (const t of sorted) if (qty >= Number(t.qty)) return Number(t.price);
+  return basePrice(p);
+};
+
+// A cart line's id is `${productId}__${variant}`, with productId set; an order line's id is the product id.
+const pidOf = line => line.productId || line.id;
+
+// Unit price of one product (or one of its variants) bought at a tier quantity.
+// The variant's price replaces the product's, as addToCart does; the lower of base and tier wins.
+export const unitPriceAt = (product, variantLabel, qty) => {
+  const v = variantLabel && product.variants ? product.variants.find(x => x.label === variantLabel) : null;
+  const pp = v ? { ...product, price: Number(v.price), salePrice: Number(v.salePrice || v.price) } : product;
+  return Math.min(basePrice(pp), tieredPrice(pp, qty));
+};
+
+// Quantity that decides a line's tier: every flavor of the product when mixMatch is on, else the line itself.
+export const tierQty = (product, line, lines) => {
+  if (!product.mixMatch) return line.qty;
+  const pid = pidOf(line);
+  return lines.filter(l => pidOf(l) === pid).reduce((s, l) => s + l.qty, 0);
+};
+
+export const lineUnitPrice = (product, line, lines) => unitPriceAt(product, line.variant, tierQty(product, line, lines));
+
+// Quantity the detail page's tier box highlights for the selected option.
+export const selectedTierQty = (product, lines, selLabel) => {
+  const mine = lines.filter(l => pidOf(l) === product.id);
+  if (product.mixMatch) return mine.reduce((s, l) => s + l.qty, 0);
+  if (product.variants && product.variants.length) return mine.find(l => l.variant === selLabel)?.qty || 0;
+  return mine[0]?.qty || 0;
+};
+
+// Quantity to set on the selected option's line when a tier button is pressed.
+// With mixMatch the other flavors already in the cart count toward the tier.
+export const fillQty = (product, lines, selLabel, tierQ) => {
+  if (!product.mixMatch) return tierQ;
+  const others = lines.filter(l => pidOf(l) === product.id && l.variant !== selLabel).reduce((s, l) => s + l.qty, 0);
+  return Math.max(1, tierQ - others);
+};
