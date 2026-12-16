@@ -1,0 +1,41 @@
+
+# Project Overview: NOVO MARKET (Premium Korean Baby & Kids Food)
+React와 Firebase를 기반으로 한 아기 음식/이유식 전문 이커머스 플랫폼입니다.
+관리자 페이지(`src/novo-admin-dashboard.jsx`, `/admin`)와 고객 페이지(`src/novo-market-v2.jsx`, `/`)로 구성되어 있습니다. 라우팅은 `src/main.jsx`(react-router-dom)에 있습니다.
+
+## 1. Tech Stack
+- **Frontend:** React (Functional Components, Hooks), Vite 빌드 (`npm run dev` / `npm run build` → `dist`)
+- **Backend & DB:** Firebase 프로젝트 `novo-market-us` (Firestore, Storage, Auth) - `src/firebase.js`에서 함수를 import 하여 사용
+- **Styling:** 외부 CSS 프레임워크(Tailwind 등)를 사용하지 않고 **Inline CSS** 사용. 예외로 `src/styles.css`에 전역 스타일, 폰트, 태블릿/데스크톱용 `@media` 오버라이드가 있습니다(모바일 기본값은 컴포넌트 인라인).
+- **Icons:** 아이콘 라이브러리 대신 **Emoji** 사용을 기본으로 함
+
+## 2. Architecture & UI Rules (매우 중요)
+- **Inline Styles:** 모든 스타일은 컴포넌트 내부에 인라인 객체로 정의되어 있습니다. 코드를 추가할 때 기존에 정의된 테마 상수(C, B, BTN, INP 등)를 반드시 재사용하세요.
+  - 예 (Customer): `C = { bg:"#FAF8F4", pri:"#2F8576", acc:"#D85674", danger:"#D94A4A", ... }` (같은 색이 `src/styles.css`의 `--novo-*` CSS 변수에도 있음)
+  - 예 (Admin): `C = { bg:"#F0F2F5", primary:"#2D5A3D", accent:"#D4956A", ... }`
+- **I18n (다국어):** 고객 페이지는 한국어(ko)와 영어(en)를 지원합니다. 하드코딩된 텍스트를 피하고 반드시 `T` 객체(Dictionary)에 언어별 텍스트를 추가한 뒤, `t.키워드` 형태로 렌더링하세요.
+- **Font:** 고객 페이지는 `Pretendard`(+ `Inter`)를 씁니다. `src/styles.css`가 `.novo-app` 안의 인라인 `Nunito`/`Playfair Display`를 `!important`로 덮어씁니다. 관리자 페이지는 인라인 `DM Sans`, `DM Serif Display`.
+
+## 3. Core Business Logic (절대 임의로 수정하지 말 것)
+1. **결제 및 재고 차감 로직 (Deferred Payment):**
+   - 즉시 결제(PG 연동)가 아닌 **Venmo, Zelle, Cash 무통장 입금 방식**입니다.
+   - 주문 생성(`handleSubmitOrder`) 시 재고를 즉시 차감하지 않습니다. 상태는 `pending_payment`가 됩니다.
+   - 고객이 송금 정보를 입력하고 **"I Paid" 버튼을 누를 때(`handlePaid`)** 실제 재고(stock)가 차감되며, 상태가 `payment_submitted`로 변경됩니다.
+2. **배송 정책 (Delivery Methods):**
+   - `delivery` (일반 택배): 우편번호(ZIP) 기반 배송비 계산 (`getShipCost` 함수).
+   - `irvine` (얼바인 배달): 무료. 게이트 코드(Gate Code) 입력란 활성화.
+   - `buena_park` (부에나파크 픽업): 무료. 캐시(Cash) 결제 옵션 활성화. 주소 입력란 숨김.
+   - 150달러(`FREE_SHIP`) 이상 구매 시 무료 배송.
+3. **가격 계산 (Pricing):**
+   - 일반 가격(`price`), 세일 가격(`salePrice`), 수량별 할인 가격(`tiered`)이 존재합니다.
+   - 가격 계산 시 반드시 제공된 헬퍼 함수 `basePrice()`와 `tieredPrice()`를 사용하세요.
+
+## 4. Claude 코딩 가이드라인
+- **Do not break existing flow:** 기존의 `useEffect` 구독 모델이나 Firebase CRUD 함수 명칭을 임의로 변경하지 마세요.
+- **Code Style:** 현재 코드는 매우 압축되어 있습니다(한 줄에 여러 로직). 제가 새로운 기능이나 버그 수정을 요청할 때, 변경되는 부분만 가독성 있게 포맷팅하여 작성해 주고, 불필요하게 전체 코드를 다시 출력하지 마세요.
+- **No external libraries:** UI 구현 시 별도의 설치가 필요한 라이브러리(ex: `framer-motion`, `lucide-react`, `styled-components`)를 절대 추가하지 말고 순수 React와 Inline CSS만으로 해결하세요.
+
+## 5. 배포 (Deploy)
+- `origin` = GitHub `novomarketus-cell/novo-market` (공개 저장소). **`main`에 push하면 Vercel이 곧바로 www.novomarket.us 프로덕션에 배포합니다.** 사용자의 명시적인 승인 없이 `origin main`에 push하지 마세요.
+- `tintcrew` 리모트(`tintcrew/novo-market`)는 예전 복사본이며 배포와 무관합니다.
+- 공개 저장소이므로 비밀번호, API 시크릿, 고객 정보를 커밋하지 마세요.
