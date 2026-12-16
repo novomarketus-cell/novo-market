@@ -216,14 +216,14 @@ function EditOrderPanel({ order, products, lang, t, C, B, pName, onClose, onUpda
     const pd = products.find(p => p.id === it.id);
     return { ...it, nameEn: pd?.nameEn, nameKo: pd?.nameKo, tiered: pd?.tiered, price: pd ? basePrice(pd) : it.price };
   }));
-  const editSub = editItems.reduce((s, it) => { const pd = products.find(p => p.id === it.id); const tp = pd ? tieredPrice(pd, it.qty) : it.price; return s + (Math.round(tp * 100) * it.qty) / 100; }, 0);
+  const editSub = editItems.reduce((s, it) => { const pd = products.find(p => p.id === it.id); const tp = pd ? lineUnitPrice(pd, it, editItems) : it.price; return s + (Math.round(tp * 100) * it.qty) / 100; }, 0);
   const editShip = editSub >= FREE_SHIP ? 0 : getShipCost(order.customer?.zip);
   const editTotal = Math.round((editSub + editShip) * 100) / 100;
   return <div style={{ padding: 16, paddingBottom: 100 }}>
     <button onClick={onClose} style={{ ...B, background: "none", color: C.pri, padding: "0 0 14px", fontSize: 14 }}>{t.backToOrders}</button>
     <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 20, marginBottom: 4 }}>✏️ {t.orderEditing}</h2>
     <div style={{ fontSize: 13, color: C.pri, fontWeight: 700, marginBottom: 16 }}>{order.orderNum}</div>
-    {editItems.map((item, idx) => { const nm = pName(item); const pd = products.find(p => p.id === item.id); const tp = pd ? tieredPrice(pd, item.qty) : item.price;
+    {editItems.map((item, idx) => { const nm = pName(item); const pd = products.find(p => p.id === item.id); const tp = pd ? lineUnitPrice(pd, item, editItems) : item.price;
       return <div key={item.id + "-" + idx} style={{ background: C.card, borderRadius: 12, padding: 10, marginBottom: 8, display: "flex", gap: 10, alignItems: "center", border: `1px solid ${C.bdr}` }}>
         <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12, fontWeight: 700, marginBottom: 3 }}>{nm || item.name}</div><div style={{ fontSize: 13, fontWeight: 800, color: C.pri }}>{fmt(tp)} × {item.qty} = {fmt(Math.round(tp * item.qty * 100) / 100)}</div></div>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -493,7 +493,7 @@ export default function NovoMarket() {
       try { await adjustStockForOrderEdit(oldItems, newItemsMapped); } catch (e) { console.error("Stock adjustment failed:", e); setToast(lang === "ko" ? "재고 조정 실패" : "Stock adjustment failed"); return; }
     }
     // Recalculate from DB prices (prevents manipulation) + preserve original discount
-    const verifiedItems = newItems.map(it => { const pd = products.find(p => p.id === it.id); const tp = pd ? tieredPrice(pd, it.qty) : it.price; return { id: it.id, name: it.name || (lang === "en" ? (pd?.nameEn || "") : (pd?.nameKo || "")), price: tp, qty: it.qty }; });
+    const verifiedItems = newItems.map(it => { const pd = products.find(p => p.id === it.id); const tp = pd ? lineUnitPrice(pd, it, newItems) : it.price; return { id: it.id, name: it.name || (lang === "en" ? (pd?.nameEn || "") : (pd?.nameKo || "")), price: tp, qty: it.qty, ...(it.variant ? { variant: it.variant } : {}) }; });
     const newSub = verifiedItems.reduce((s, it) => s + (Math.round(it.price * 100) * it.qty) / 100, 0);
     const origDisc = Math.min(o.discount || 0, newSub); // preserve but cap at new subtotal
     const afterDisc = Math.round((newSub - origDisc) * 100) / 100;
@@ -512,7 +512,7 @@ export default function NovoMarket() {
     const existingItems = [...(o.items || [])];
     const existing = existingItems.find(it => it.id === product.id);
     if (existing) existing.qty += 1; else existingItems.push({ id: product.id, name: lang === "en" ? (product.nameEn || "") : (product.nameKo || ""), price: basePrice(product), qty: 1 });
-    const newItems = existingItems.map(it => { const pd = products.find(pp => pp.id === it.id); return { ...it, price: pd ? tieredPrice(pd, it.qty) : it.price }; });
+    const newItems = existingItems.map(it => { const pd = products.find(pp => pp.id === it.id); return { ...it, price: pd ? lineUnitPrice(pd, it, existingItems) : it.price }; });
     const newSub = newItems.reduce((s, it) => s + (Math.round(it.price * 100) * it.qty) / 100, 0);
     const newShip = newSub >= FREE_SHIP ? 0 : getShipCost(o.customer?.zip);
     await updateOrderField(o._docId, { items: newItems, total: Math.round((newSub + newShip) * 100) / 100, shipping: newShip });
