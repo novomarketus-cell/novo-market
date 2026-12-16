@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { basePrice, tieredPrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty } from "../src/pricing.js";
+import { basePrice, tieredPrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty, pickVariant } from "../src/pricing.js";
 
 // Fixtures shaped like the live products (아이국수, 당근구마/비트구마, a plain tiered product)
 const noodle = { id: "pN", price: 8.5, sale: false, salePrice: 0, mixMatch: true,
@@ -82,4 +82,13 @@ test("fillQty", () => {
   assert.equal(fillQty(noodle, noodleLines([2, 1]), "시금치맛", 5), 3);
   assert.equal(fillQty(goguma, [cl(goguma, "당근구마", 2)], "당근구마", 5), 5);
   assert.equal(fillQty(plain, [], undefined, 3), 3);
+});
+
+test("pickVariant only returns the product's own option", () => {
+  // A flavor left over from another product must not count as a selection
+  assert.equal(pickVariant(goguma, { label: "일반맛", price: 8.5, stock: 20 }), null);
+  assert.equal(pickVariant(plain, { label: "일반맛" }), null);
+  assert.equal(pickVariant(noodle, null), null);
+  // A matching label returns the product's current option object (fresh stock), not the stale one
+  assert.equal(pickVariant(noodle, { label: "시금치맛", stock: 1 }), noodle.variants[1]);
 });

@@ -32,6 +32,9 @@ export const tierQty = (product, line, lines) => {
 
 export const lineUnitPrice = (product, line, lines) => unitPriceAt(product, line.variant, tierQty(product, line, lines));
 
+// The product's own option matching a selection; null when the selection belongs to another product.
+export const pickVariant = (product, sel) => (sel && product.variants && product.variants.find(v => v.label === sel.label)) || null;
+
 // Quantity the detail page's tier box highlights for the selected option.
 export const selectedTierQty = (product, lines, selLabel) => {
   const mine = lines.filter(l => pidOf(l) === product.id);
