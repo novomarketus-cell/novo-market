@@ -50,3 +50,15 @@ export const fillQty = (product, lines, selLabel, tierQ) => {
   const others = lines.filter(l => pidOf(l) === product.id && l.variant !== selLabel).reduce((s, l) => s + l.qty, 0);
   return Math.max(1, tierQ - others);
 };
+
+// Price list by quantity for the detail page: totals from the minimum up to the last tier, then that tier's unit price.
+export const bundlePrices = product => {
+  if (!product.tiered || !product.tiered.length) return [];
+  const last = Math.max(...product.tiered.map(t => Number(t.qty)));
+  const out = [];
+  for (let n = Math.max(Number(product.minQty) || 1, 1); n < last; n++) {
+    out.push({ qty: n, total: Math.round(unitPriceAt(product, undefined, n) * 100) * n / 100 });
+  }
+  out.push({ qty: last, plus: true, unit: unitPriceAt(product, undefined, last) });
+  return out;
+};

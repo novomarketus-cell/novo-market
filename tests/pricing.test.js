@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { basePrice, tieredPrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty, pickVariant } from "../src/pricing.js";
+import { basePrice, tieredPrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty, pickVariant, bundlePrices } from "../src/pricing.js";
 
 // Fixtures shaped like the live products (아이국수, 당근구마/비트구마, a plain tiered product)
 const noodle = { id: "pN", price: 8.5, sale: false, salePrice: 0, mixMatch: true,
@@ -91,4 +91,12 @@ test("pickVariant only returns the product's own option", () => {
   assert.equal(pickVariant(noodle, null), null);
   // A matching label returns the product's current option object (fresh stock), not the stale one
   assert.equal(pickVariant(noodle, { label: "시금치맛", stock: 1 }), noodle.variants[1]);
+});
+
+test("bundlePrices lists totals from the minimum up to the last tier", () => {
+  assert.deepEqual(bundlePrices({ ...noodle, minQty: 2 }), [
+    { qty: 2, total: 17 }, { qty: 3, total: 24 }, { qty: 4, total: 32 }, { qty: 5, total: 38 }, { qty: 6, plus: true, unit: 7.5 },
+  ]);
+  assert.deepEqual(bundlePrices(plain), [{ qty: 1, total: 15 }, { qty: 2, total: 30 }, { qty: 3, plus: true, unit: 13.5 }]);
+  assert.deepEqual(bundlePrices({ price: 5 }), []);
 });
