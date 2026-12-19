@@ -273,7 +273,9 @@ export const applyTracking = async (db, rows, now) => {
   const one = async item => {
     if (item.reason) return item;
     const { orderNum, trackingNum } = item;
-    const s = await db.collection("orders").where("orderNum", "==", orderNum).limit(2).get();
+    let s = await db.collection("orders").where("orderNum", "==", orderNum).limit(2).get();
+    // An old order keeps its own orderNum and also has the short code the customer sees: either one finds it.
+    if (s.empty) s = await db.collection("orders").where("code", "==", orderNum).limit(2).get();
     if (s.empty) return { orderNum, reason: "not_found" };
     if (s.size > 1) return { orderNum, reason: "ambiguous" };
     const r = await trackOrder(db, s.docs[0].id, trackingNum, now);

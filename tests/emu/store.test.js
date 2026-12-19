@@ -259,6 +259,14 @@ test("adjustStock on a product with flavors needs the flavor; a product without 
   assert.equal(await countDocs("stockLog"), 1);
 });
 
+test("a tracking row finds an old order by its short code as well as by its old order number", async () => {
+  const id = await seedOrder({ orderNum: "NM-5001", code: "N-48273", status: "confirmed", stockDeducted: true });
+  const r = await applyTracking(db(), [{ orderNum: "N-48273", trackingNum: "1Z777" }, { orderNum: "N-99999", trackingNum: "1Z778" }], now);
+  assert.deepEqual(r.matched, [{ orderNum: "N-48273", kind: "shipped" }]);
+  assert.deepEqual(r.skipped, [{ orderNum: "N-99999", reason: "not_found" }]);
+  assert.equal((await db().doc(`orders/${id}`).get()).data().status, "shipped");
+});
+
 test("tracking rows ship only confirmed and preparing orders and list the skipped ones with a reason", async () => {
   const conf = await seedOrder({ orderNum: "NM-1001", status: "confirmed", stockDeducted: true });
   const prep = await seedOrder({ orderNum: "N-12345", status: "preparing", stockDeducted: true });
