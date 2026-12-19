@@ -371,3 +371,9 @@ export async function uploadProductMedia(productId, file, index) {
   const url = await getDownloadURL(fileRef);
   return url;
 }
+
+// Admin page only: one order's history (orders/{id}/events), read-only. onError gets the error if the read is refused.
+export function subscribeOrderEvents(orderId, callback, onError) {
+  const q = query(collection(db, "orders", orderId, "events"), orderBy("at", "desc"));
+  return onSnapshot(q, (snapshot) => callback(snapshot.docs.map((d) => ({ id: d.id, ...d.data() }))), onError);
+}

@@ -2,14 +2,17 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   subscribeProducts, subscribeOrders, subscribePromos, subscribeCategories,
   addProduct, updateProduct, deleteProduct, reorderProducts,
-  updateOrderStatus, updateOrderField,
-  cancelOrderWithRestock, restoreStockTransaction,
+  subscribeOrderEvents,
   saveCategory, deleteCategory,
   addPromo, updatePromo, deletePromo,
   uploadProductMedia,
-  loginAdmin, logoutAdmin, subscribeAuth, getAdminClaims,
+  loginAdmin, logoutAdmin, subscribeAuth, getAdminClaims, getAdminIdToken,
 } from "./firebase";
 import { adminGate, loginErrorMessage } from "./adminGate";
+import { adminApi, setAdminTokenSource } from "./api";
+import { csvCell, csvRow } from "./csv";
+import { stockDeltas } from "./stockDeltas";
+import { errKo, skipReasonKo, toMs, holdsStock, isOverdue, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
 
 // MODULE-LEVEL CONSTANTS (never re-created)
 const STATUS = {
@@ -27,15 +30,6 @@ const PREV_STATUS = {
   preparing: "confirmed",
   shipped: "preparing",
   delivered: "shipped",
-};
-const VALID_TRANSITIONS = {
-  pending_payment: ["payment_submitted", "confirmed", "cancelled"],
-  payment_submitted: ["confirmed", "pending_payment", "cancelled"],
-  confirmed: ["preparing", "shipped", "delivered", "cancelled"],
-  preparing: ["shipped", "delivered", "confirmed", "cancelled"],
-  shipped: ["delivered"],
-  delivered: [],
-  cancelled: [],
 };
 const C = { bg:"#F0F2F5", primary:"#2D5A3D", pLight:"#E8F0EB", accent:"#D4956A", aLight:"#FFF3EB", text:"#1A1A1A", tLight:"#7A8599", border:"#E4E7EC", danger:"#E74C3C", dLight:"#FDEDED", success:"#27AE60", warn:"#F39C12", wLight:"#FFF8E1" };
 const INP = { width:"100%", border:`1px solid ${C.border}`, borderRadius:"8px", padding:"10px 12px", fontSize:"13px", fontFamily:"'DM Sans',sans-serif", boxSizing:"border-box", outline:"none" };
@@ -60,7 +54,7 @@ const TABS = [
 ];
 
 // ProductFormModal — 100% self-contained, own state/styles/saving
-function ProductFormModal({ initialData, initialCategories, editPid, onDone, onClose }) {
+function ProductFormModal({ initialData, initialCategories, editPid, liveProducts, onDone, onClose }) {
   const [pf, setPf] = useState({...initialData, price: initialData.price || "", stock: initialData.stock || "", salePrice: initialData.salePrice || ""});
   const [pendingFiles, setPendingFiles] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -108,8 +102,22 @@ function ProductFormModal({ initialData, initialCategories, editPid, onDone, onC
       let failedUploads = 0;
       for (const {index,file} of pendingFiles) { try { const url = await uploadProductMedia(productId,file,index); if(updatedMedia[index]) updatedMedia[index]={...updatedMedia[index],url,fileName:file.name}; } catch(err){failedUploads++;console.error("Upload failed:",err);} }
       const cleanMedia = updatedMedia.filter(m=>m.url&&!m.url.startsWith("data:")).map(m=>({type:m.type||"image",url:m.url,alt:m.alt||"",...(m.poster?{poster:m.poster}:{})}));
-      const data = { category:pf.category, brand:pf.brand||"", nameEn:pf.nameEn, nameKo:pf.nameKo, price:Number(pf.price)||0, stock:Number(pf.stock)||0, image:pf.image||"📦", sale:pf.sale||false, salePrice:Number(pf.salePrice)||0, active:pf.active!==false, media:cleanMedia, tiered:(pf.tiered||[]).filter(t=>!(String(t.qty??"").trim()===""&&String(t.price??"").trim()==="")).map(t=>({qty:Number(t.qty),price:Number(t.price)})), mixMatch:!!pf.mixMatch, minQty:Number(pf.minQty)||0, descKo:pf.descKo||"", descEn:pf.descEn||"", tags:pf.tags||[], variants:(pf.variants||[]).filter(v=>v.label&&String(v.price??"").trim()!=="").map(v=>({label:v.label,price:Number(v.price),stock:Number(v.stock)||0})) };
+      const cleanVariants = (pf.variants||[]).filter(v=>v.label&&String(v.price??"").trim()!=="").map(v=>({label:v.label,price:Number(v.price),stock:Number(v.stock)||0}));
+      // Stock numbers: an existing product's stock is changed only by the delta below (the server adds it to what is there now),
+      // so the product write carries the CURRENT stock, not the number from when the form was opened. New products and new options keep what was typed.
+      const typedStock = Number(pf.stock)||0;
+      const hasV = cleanVariants.length>0;
+      const live = editPid ? (liveProducts&&liveProducts.current||[]).find(x=>x.id===editPid) : null;
+      const sameShape = !!(editPid && live && hasV === ((initialData.variants||[]).filter(v=>v.label).length>0));
+      const deltas = sameShape ? stockDeltas({id:productId,stock:initialData.stock,variants:(initialData.variants||[]).filter(v=>v.label)},{id:productId,stock:typedStock,variants:cleanVariants}) : [];
+      const liveFlavor = label => (live.variants||[]).find(v=>v.label===label);
+      const writeStock = sameShape && !hasV ? (Number(live.stock)||0) : typedStock;
+      const writeVariants = cleanVariants.map(v=>sameShape&&liveFlavor(v.label)?{...v,stock:Number(liveFlavor(v.label).stock)||0}:v);
+      const data = { category:pf.category, brand:pf.brand||"", nameEn:pf.nameEn, nameKo:pf.nameKo, price:Number(pf.price)||0, stock:writeStock, image:pf.image||"📦", sale:pf.sale||false, salePrice:Number(pf.salePrice)||0, active:pf.active!==false, media:cleanMedia, tiered:(pf.tiered||[]).filter(t=>!(String(t.qty??"").trim()===""&&String(t.price??"").trim()==="")).map(t=>({qty:Number(t.qty),price:Number(t.price)})), mixMatch:!!pf.mixMatch, minQty:Number(pf.minQty)||0, descKo:pf.descKo||"", descEn:pf.descEn||"", tags:pf.tags||[], variants:writeVariants };
       if (editPid) await updateProduct(editPid, data); else await addProduct({id:productId,...data});
+      const stockFails = [];
+      for (const d of deltas) { try { await adminApi("stock", d); } catch(err) { stockFails.push(`${d.variant||"재고"}: ${errKo(err)}`); } }
+      if (stockFails.length > 0) { onDone(`저장됨 · 하지만 재고 변경 ${stockFails.length}건은 반영되지 않았습니다 (${stockFails.join(" / ")}). 재고 관리에서 다시 맞춰 주세요`, true); setSaving(false); return; }
       onDone(failedUploads > 0 ? `저장됨 · 사진/영상 ${failedUploads}개는 올리지 못했습니다. 다시 올려 주세요` : editPid ? "수정 완료" : "추가 완료", failedUploads > 0);
     } catch(err) { setMsg("저장 실패: 아무것도 저장되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요. ("+(err&&err.message||"알 수 없는 오류")+")"); }
     setSaving(false);
@@ -181,6 +189,19 @@ function ProductFormModal({ initialData, initialCategories, editPid, onDone, onC
   );
 }
 
+const EVENT_KO = { create: "주문 접수", paid: "손님이 송금했다고 알림", edit: "손님이 주문 수정", cancel: "취소", confirm: "결제 확인", notFound: "입금 못 찾음", revert: "되돌리기", prepare: "준비 시작", ship: "발송", deliver: "배송 완료", setTracking: "송장 번호 저장", revive: "주문 되살리기", hold: "재고 잡기", markHeld: "재고 이미 빠져 있음으로 표시", markNotHeld: "재고 안 빠짐으로 표시", reissueLink: "링크 새로 만듦", migrate: "예전 주문 정리" };
+const ACTOR_KO = { customer: "손님", admin: "사장님", system: "시스템" };
+// 주문 기록: orders/{id}/events, read only. Opened only when the owner unfolds it.
+function OrderEvents({ orderId }) {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState(false);
+  useEffect(() => subscribeOrderEvents(orderId, r => { setRows(r); setErr(false); }, () => setErr(true)), [orderId]);
+  if (err) return <div style={{fontSize:12,color:C.danger,padding:"6px 0"}}>주문 기록을 불러오지 못했어요 (읽기 권한이나 연결을 확인해 주세요)</div>;
+  if (rows === null) return <div style={{fontSize:12,color:C.tLight,padding:"6px 0"}}>불러오는 중…</div>;
+  if (!rows.length) return <div style={{fontSize:12,color:C.tLight,padding:"6px 0"}}>기록이 없어요 (예전 주문은 기록이 없을 수 있어요)</div>;
+  return <div style={{display:"flex",flexDirection:"column",gap:3}}>{rows.map(ev=>{const ms=toMs(ev.at);return <div key={ev.id} style={{fontSize:12,display:"flex",gap:8,flexWrap:"wrap"}}><span style={{color:C.tLight,minWidth:120}}>{ms?new Date(ms).toLocaleString("ko-KR"):""}</span><span style={{fontWeight:600}}>{ACTOR_KO[ev.actor]||ev.actor}</span><span>{EVENT_KO[ev.type]||ev.type}{ev.from&&ev.to&&ev.from!==ev.to?` (${STATUS[ev.from]?.label||ev.from} → ${STATUS[ev.to]?.label||ev.to})`:""}</span></div>;})}</div>;
+}
+
 // Admin Component
 export default function Admin() {
   const [gate, setGate] = useState("loading");
@@ -247,8 +268,12 @@ function AdminDashboard({onLogout}) {
   const [showPF,setShowPF]=useState(false);const [editPid,setEditPid]=useState(null);const [pfInitial,setPfInitial]=useState(null);
   const [showPrF,setShowPrF]=useState(false);const [editPrCode,setEditPrCode]=useState(null);const [showCatF,setShowCatF]=useState(false);const [catForm,setCatForm]=useState({id:"",nameKo:"",nameEn:""});const [editCatId,setEditCatId]=useState(null);
   const [oFilter,setOFilter]=useState("all");const [search,setSearch]=useState("");const [notif,setNotif]=useState("");const [notifErr,setNotifErr]=useState(false);const notiTimer=useRef(null);const [csvResult,setCsvResult]=useState(null);const [prf,setPrf]=useState({code:"",type:"percent",value:0,minOrder:0,active:true});
-  const trackingTimers=useRef({});const stockTimers=useRef({});
+  const trackingTimers=useRef({});const stockTimers=useRef({});const pendingStock=useRef({});const busyIds=useRef({});const productsRef=useRef([]);
+  const [now,setNow]=useState(Date.now());const [openEvents,setOpenEvents]=useState({});const [selOver,setSelOver]=useState({});const [bulkRes,setBulkRes]=useState(null);const [bulkBusy,setBulkBusy]=useState(false);
+  useEffect(()=>{setAdminTokenSource(getAdminIdToken);return()=>setAdminTokenSource(null);},[]);
+  useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),60000);return()=>clearInterval(t);},[]);
   useEffect(()=>()=>{Object.values(trackingTimers.current).forEach(clearTimeout);Object.values(stockTimers.current).forEach(clearTimeout);},[]);
+  useEffect(()=>{productsRef.current=products;},[products]);
   const [dragIdx,setDragIdx]=useState(null);const [dragOverIdx,setDragOverIdx]=useState(null);
   const [pSearch,setPSearch]=useState("");const [pSort,setPSort]=useState("order");const [pCatFilter,setPCatFilter]=useState("all");
   const [iSearch,setISearch]=useState("");const [iSort,setISort]=useState("order");const [iCatFilter,setICatFilter]=useState("all");
@@ -269,49 +294,131 @@ function AdminDashboard({onLogout}) {
   const stats=useMemo(()=>{const now=new Date();const todayStr=now.toISOString().slice(0,10);const weekAgo=new Date(now);weekAgo.setDate(weekAgo.getDate()-7);const getDate=o=>o.createdAt?.toDate?o.createdAt.toDate():o.createdAt?new Date(o.createdAt):null;const active=orders.filter(o=>o.status!=="cancelled");const paid=active.filter(o=>o.status!=="pending_payment");return{today:active.filter(o=>{const d=getDate(o);return d&&d.toISOString().slice(0,10)===todayStr;}).length,todayRev:paid.filter(o=>{const d=getDate(o);return d&&d.toISOString().slice(0,10)===todayStr;}).reduce((s,o)=>s+(o.total||0),0),weekRev:paid.filter(o=>{const d=getDate(o);return d&&d>=weekAgo;}).reduce((s,o)=>s+(o.total||0),0),totalRev:paid.reduce((s,o)=>s+(o.total||0),0),pending:orders.filter(o=>o.status==="pending_payment"||o.status==="payment_submitted").length,lowStock:products.filter(p=>p.stock>0&&p.stock<=5).length,oos:products.filter(p=>p.stock===0).length,activeOrders:active.length};},[orders,products]);
   const fOrders=useMemo(()=>orders.filter(o=>(oFilter==="all"||o.status===oFilter)&&(!search||(o.orderNum||"").toLowerCase().includes(search.toLowerCase())||(o.customer?.name||"").toLowerCase().includes(search.toLowerCase())||(o.phone||"").includes(search))).sort((a,b)=>{const da=a.createdAt?.toDate?a.createdAt.toDate():a.createdAt?new Date(a.createdAt):new Date(0);const db2=b.createdAt?.toDate?b.createdAt.toDate():b.createdAt?new Date(b.createdAt):new Date(0);return db2-da;}),[orders,oFilter,search]);
 
-  const exportCSV=()=>{const s=orders.filter(o=>o.status==="confirmed"||o.status==="preparing");if(!s.length){noti("배송할 주문이 없습니다");return;}const csv="Order Number,Name,Address,City,State,ZIP,Phone,Items,Total,Delivery,Gate Code\n"+s.map(o=>`${o.orderNum},"${o.customer?.name}","${o.customer?.address}","${o.customer?.city}",${o.customer?.state},${o.customer?.zip},"${o.phone}","${(o.items||[]).map(i=>`${i.name} x${i.qty}`).join("; ")}",${(o.total||0).toFixed(2)},${o.deliveryMethod||"delivery"},${o.customer?.gateCode||""}`).join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`novo_shipping_${new Date().toISOString().slice(0,10)}.csv`;a.click();noti(`${s.length}건 CSV 다운로드`);};
+  const overdue=useMemo(()=>orders.filter(o=>isOverdue(o,now)).sort((a,b)=>(toMs(a.payDeadline)||0)-(toMs(b.payDeadline)||0)),[orders,now]);
+  const cleanup=useMemo(()=>orders.filter(needsCleanup).sort((a,b)=>(toMs(a.createdAt)||0)-(toMs(b.createdAt)||0)),[orders]);
+  const heldMap=useMemo(()=>heldByOrders(orders),[orders]);
+  const exportCSV=()=>{const s=orders.filter(o=>o.status==="confirmed"||o.status==="preparing");if(!s.length){noti("배송할 주문이 없습니다");return;}const head=["Order Number","Order Code","Name","Email","Instagram","Address","City","State","ZIP","Phone","Items","Total","Delivery","Gate Code"];const csv=[csvRow(head),...s.map(o=>csvRow([o.orderNum,o.code,o.customer?.name,o.email,o.igHandle,o.customer?.address,o.customer?.city,o.customer?.state,o.customer?.zip,o.phone,(o.items||[]).map(i=>`${i.name} x${i.qty}`).join("; "),(o.total||0).toFixed(2),o.deliveryMethod||"delivery",o.customer?.gateCode]))].join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`novo_shipping_${new Date().toISOString().slice(0,10)}.csv`;a.click();noti(`${s.length}건 CSV 다운로드`);};
   const handleDeleteProduct=async id=>{const pr=products.find(x=>x.id===id);if(!window.confirm(`"${pr?.nameKo||pr?.nameEn||id}" 제품을 삭제하시겠습니까?\n삭제하면 되돌릴 수 없습니다.`))return;try{await deleteProduct(id);noti("제품 삭제 완료");}catch(e){noti(`제품 삭제 실패 — 삭제되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}};
-  const handleOrderStatus=async(docId,newStatus,label,orderItems)=>{
-    // Find current order to validate transition
-    const currentOrder=orders.find(o=>o._docId===docId);
-    const currentStatus=currentOrder?.status;
-    if(currentStatus&&VALID_TRANSITIONS[currentStatus]&&!VALID_TRANSITIONS[currentStatus].includes(newStatus)){noti(`잘못된 상태 전환: ${STATUS[currentStatus]?.label||currentStatus} → ${STATUS[newStatus]?.label||newStatus} (변경되지 않았습니다)`,true);return;}
-    try{if(newStatus==="cancelled"&&orderItems&&orderItems.length>0){const needsRestock=currentStatus&&currentStatus!=="pending_payment";await cancelOrderWithRestock(docId,needsRestock?orderItems.map(i=>({id:i.id||i.productId,qty:i.qty,...(i.variant?{variant:i.variant}:{})})):[]);noti(`→ ${label} ${needsRestock?"(재고 복원됨)":""}`);}else{await updateOrderStatus(docId,newStatus);noti(`→ ${label}`);}}catch(err){noti(`주문 상태 변경 실패 — 변경되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(err)}`,true);}
+  // Every order change goes to the server (it checks the status, moves the stock and writes the history). Returns true when it went through.
+  const runOrder=async(o,orderAction,payload)=>{try{await adminApi("order",{orderId:o._docId,orderAction,...(payload?{payload}:{})});return {ok:true};}catch(e){return {ok:false,error:e};}};
+  const handleOrderAction=async(o,orderAction,label,payload)=>{
+    if(busyIds.current[o._docId])return;busyIds.current[o._docId]=true;
+    try{
+      if(orderAction==="ship"&&trackingTimers.current[o._docId]){clearTimeout(trackingTimers.current[o._docId]);delete trackingTimers.current[o._docId];}
+      const r=await runOrder(o,orderAction,payload);
+      if(!r.ok){noti(`${o.orderNum||"주문"} 처리 실패 — 변경되지 않았습니다. ${errKo(r.error)}`,true);return;}
+      const held=o.stockDeducted===true;
+      const note=orderAction==="cancel"?(held?" · 재고 되돌림":" · 재고는 원래 잡혀 있지 않았어요"):orderAction==="confirm"&&o.stockDeducted===false?" · 재고를 새로 잡음":orderAction==="revive"||orderAction==="hold"?" · 재고를 다시 잡음":"";
+      noti(`→ ${label}${note}`);
+    }finally{delete busyIds.current[o._docId];}
   };
-  const handleTrackingUpdate=(docId,val)=>{setOrders(prev=>prev.map(o=>o._docId===docId?{...o,trackingNum:val}:o));if(trackingTimers.current[docId])clearTimeout(trackingTimers.current[docId]);trackingTimers.current[docId]=setTimeout(async()=>{try{await updateOrderField(docId,{trackingNum:val});}catch(e){noti(`트래킹 번호 저장 실패 — 저장되지 않았습니다. 화면에 보이는 번호는 저장된 것이 아닙니다. 다시 입력해 주세요.${errTxt(e)}`,true);}},800);};
-  const handleStockChange=(pid,val)=>{const s=Math.max(0,val);setProducts(prev=>prev.map(p=>p.id===pid?{...p,stock:s}:p));if(stockTimers.current[pid])clearTimeout(stockTimers.current[pid]);stockTimers.current[pid]=setTimeout(async()=>{try{await updateProduct(pid,{stock:s});}catch(e){noti(`재고 저장 실패 — 변경이 저장되지 않았습니다. 화면의 숫자는 실제와 다를 수 있으니 새로고침해서 확인해 주세요.${errTxt(e)}`,true);}},500);};
+  const handleTrackingUpdate=(o,val)=>{const docId=o._docId;setOrders(prev=>prev.map(x=>x._docId===docId?{...x,trackingNum:val}:x));if(trackingTimers.current[docId])clearTimeout(trackingTimers.current[docId]);trackingTimers.current[docId]=setTimeout(async()=>{delete trackingTimers.current[docId];const r=await runOrder(o,"setTracking",{trackingNum:val});if(!r.ok)noti(`트래킹 번호 저장 실패 — 저장되지 않았습니다. 화면에 보이는 번호는 저장된 것이 아닙니다. ${errKo(r.error)}`,true);},800);};
+  // Stock: the server adds a delta to what is stored (an order taking stock at the same moment is never overwritten). Typed numbers and +/- are turned into deltas; quick clicks are added up and sent once.
+  const handleStockChange=(pid,val,variant)=>{
+    const p=productsRef.current.find(x=>x.id===pid);if(!p)return;
+    const cur=variant!=null?Number((p.variants||[]).find(v=>v.label===variant)?.stock)||0:Number(p.stock)||0;
+    const target=Math.max(0,Math.floor(Number(val)||0));const delta=target-cur;if(delta===0)return;
+    const key=`${pid}\u0000${variant??""}`;
+    const setLocal=n=>setProducts(prev=>prev.map(x=>x.id!==pid?x:variant!=null?{...x,variants:(x.variants||[]).map(v=>v.label===variant?{...v,stock:Math.max(0,(Number(v.stock)||0)+n)}:v)}:{...x,stock:Math.max(0,(Number(x.stock)||0)+n)}));
+    setLocal(delta);pendingStock.current[key]=(pendingStock.current[key]||0)+delta;
+    if(stockTimers.current[key])clearTimeout(stockTimers.current[key]);
+    stockTimers.current[key]=setTimeout(async()=>{const d=pendingStock.current[key];delete pendingStock.current[key];delete stockTimers.current[key];if(!d)return;
+      try{await adminApi("stock",{productId:pid,...(variant!=null?{variant}:{}),delta:d});}catch(e){setLocal(-d);noti(`재고 변경 실패 — 변경되지 않았습니다. ${errKo(e)}`,true);}},500);
+  };
   const handleSavePromo=async()=>{if(!prf.code){noti("코드를 입력하세요",true);return;}try{if(editPrCode)await updatePromo(prf.code,{...prf});else await addPromo({...prf});noti(editPrCode?"수정 완료":"추가 완료");setShowPrF(false);}catch(e){failMsg("프로모션 저장",e);}};
-  // 트래킹 CSV: 주문의 현재 상태에 따라 처리한다.
+  // 트래킹 CSV: 한 번의 서버 호출로 보냅니다. 서버가 주문마다 현재 상태를 보고 정합니다.
   //  confirmed/preparing → 번호 저장 + shipped / shipped·delivered → 상태 유지, 번호만 갱신 / 그 외 → 건너뜀
   const handleTrackingCSV=async(file)=>{
     if(!file)return;
     let text;try{text=await file.text();}catch(e){noti("CSV 파일을 읽지 못했습니다 — 아무것도 변경되지 않았습니다"+errTxt(e),true);return;}
     const lines=text.split("\n").map(l=>l.split(",").map(c=>c.trim().replace(/^"|"$/g,"")));
     if(lines.length<2){noti("CSV 데이터가 없습니다 (아무것도 변경되지 않았습니다)",true);return;}
-    const headers=lines[0].map(h=>h.toLowerCase());const orderIdx=headers.findIndex(h=>h.includes("order"));const trackIdx=headers.findIndex(h=>h.includes("track"));
+    const headers=lines[0].map(h=>h.toLowerCase());const orderIdx=headers.findIndex(h=>h.includes("order")&&!h.includes("code"));const trackIdx=headers.findIndex(h=>h.includes("track"));
     if(orderIdx===-1||trackIdx===-1){noti("Order Number 또는 Tracking Number 컬럼을 찾을 수 없습니다 (아무것도 변경되지 않았습니다)",true);return;}
-    const res={shipped:[],tracked:[],same:[],unpaid:[],cancelled:[],unknown:[],noMatch:[],failed:[]};
-    const cur={}; // 이번 업로드에서 이미 바꾼 주문의 최신 값 (같은 주문이 CSV에 두 번 있어도 안전하게)
-    for(let i=1;i<lines.length;i++){
-      const row=lines[i];if(!row||row.length<=Math.max(orderIdx,trackIdx))continue;
-      const orderNum=row[orderIdx]?.trim();const tracking=row[trackIdx]?.trim();if(!orderNum||!tracking)continue;
-      const found=orders.find(o=>o.orderNum===orderNum);
-      if(!found||!found._docId){res.noMatch.push(orderNum);continue;}
-      const o={...found,...cur[found._docId]};
-      if(o.status==="confirmed"||o.status==="preparing"){
-        try{await updateOrderField(found._docId,{trackingNum:tracking,status:"shipped"});cur[found._docId]={status:"shipped",trackingNum:tracking};res.shipped.push(orderNum);}catch(e){res.failed.push(orderNum);console.error(e);}
-      }else if(o.status==="shipped"||o.status==="delivered"){
-        if(o.trackingNum===tracking){res.same.push(orderNum);continue;}
-        try{await updateOrderField(found._docId,{trackingNum:tracking});cur[found._docId]={trackingNum:tracking};res.tracked.push(orderNum);}catch(e){res.failed.push(orderNum);console.error(e);}
-      }else if(o.status==="pending_payment"||o.status==="payment_submitted")res.unpaid.push(orderNum);
-      else if(o.status==="cancelled")res.cancelled.push(orderNum);
-      else res.unknown.push(orderNum);
+    const rows=[];
+    for(let i=1;i<lines.length;i++){const row=lines[i];if(!row||row.length<=Math.max(orderIdx,trackIdx))continue;const orderNum=row[orderIdx]?.trim();const trackingNum=row[trackIdx]?.trim();if(!orderNum||!trackingNum)continue;rows.push({orderNum,trackingNum});}
+    if(!rows.length){noti("올릴 줄이 없습니다 (아무것도 변경되지 않았습니다)",true);return;}
+    const res={shipped:[],tracked:[],same:[],unpaid:[],cancelled:[],unknown:[],noMatch:[],failed:[],other:[]};
+    let failErr=null;
+    for(let i=0;i<rows.length;i+=500){
+      const chunk=rows.slice(i,i+500);
+      try{
+        const r=await adminApi("tracking",{rows:chunk});
+        for(const m of r.matched||[]){if(m.kind==="shipped")res.shipped.push(m.orderNum);else if(m.kind==="tracking_updated")res.tracked.push(m.orderNum);else res.same.push(m.orderNum);}
+        for(const k of r.skipped||[]){
+          const st=orders.find(o=>o.orderNum===k.orderNum)?.status;
+          if(k.reason==="not_found")res.noMatch.push(k.orderNum);
+          else if(k.reason==="bad_transition"&&(st==="pending_payment"||st==="payment_submitted"))res.unpaid.push(k.orderNum);
+          else if(k.reason==="bad_transition"&&st==="cancelled")res.cancelled.push(k.orderNum);
+          else res.other.push(`${k.orderNum} (${skipReasonKo(k.reason)})`);
+        }
+      }catch(e){failErr=e;chunk.forEach(c=>res.failed.push(c.orderNum));}
     }
+    if(failErr)noti(`일부 줄을 서버에 보내지 못했습니다. ${errKo(failErr)}`,true);
     setCsvResult(res);
   };
   const handleDeletePromo=async code=>{if(!window.confirm(`프로모션 코드 "${code}"를 삭제하시겠습니까?\n삭제하면 되돌릴 수 없습니다.`))return;try{await deletePromo(code);noti("삭제 완료");}catch(e){noti(`프로모션 삭제 실패 — 삭제되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}};
   const handleSaveCategory=async()=>{if(!catForm.id||!catForm.nameKo){noti("ID와 이름을 입력하세요",true);return;}if(!editCatId&&categories[catForm.id]){noti("이미 존재하는 ID입니다",true);return;}try{await saveCategory(catForm.id,{nameKo:catForm.nameKo,nameEn:catForm.nameEn||catForm.id});noti(editCatId?"카테고리 수정 완료":"카테고리 추가 완료");setShowCatF(false);}catch(e){failMsg("카테고리 저장",e);}};
   const handleDeleteCategory=async id=>{if(products.some(p=>p.category===id)){noti("해당 카테고리에 제품이 있어 삭제할 수 없습니다 (삭제되지 않았습니다)",true);return;}if(!window.confirm(`카테고리 "${categories[id]||id}"를 삭제하시겠습니까?\n삭제하면 되돌릴 수 없습니다.`))return;try{await deleteCategory(id);noti("카테고리 삭제 완료");}catch(e){noti(`카테고리 삭제 실패 — 삭제되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}};
+  const fmtTime=ms=>ms?new Date(ms).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):"";
+  const handleBulkCancel=async()=>{
+    const list=overdue.filter(o=>selOver[o._docId]);if(!list.length){noti("취소할 주문을 먼저 선택해 주세요",true);return;}
+    if(!window.confirm(`Venmo와 Zelle에서 입금이 없는 것을 확인하셨나요?\n\n선택한 ${list.length}건을 취소하고, 잡아 두었던 재고를 되돌립니다.`))return;
+    setBulkBusy(true);const res={ok:[],fail:[]};
+    for(const o of list){if(busyIds.current[o._docId]){res.fail.push(`${o.orderNum} (다른 처리 중)`);continue;}busyIds.current[o._docId]=true;try{const r=await runOrder(o,"cancel");if(r.ok)res.ok.push(o.orderNum);else res.fail.push(`${o.orderNum} (${errKo(r.error)})`);}finally{delete busyIds.current[o._docId];}}
+    setBulkBusy(false);setSelOver({});setBulkRes(res);
+  };
+  const copyLink=async o=>{const url=`${window.location.origin}/o/${o.token}`;try{await navigator.clipboard.writeText(url);noti("링크를 복사했어요 — 주문에 적힌 연락처로만 보내세요");}catch{window.prompt("아래 링크를 복사하세요 (주문에 적힌 연락처로만 보내세요)",url);}};
+  const reissueLink=async o=>{
+    if(!window.confirm(`${o.orderNum} 링크를 새로 만들까요?\n\n예전 링크는 더 이상 열리지 않습니다. 손님에게 새 링크를 다시 보내야 해요.`))return;
+    if(busyIds.current[o._docId])return;busyIds.current[o._docId]=true;
+    try{const r=await adminApi("order",{orderId:o._docId,orderAction:"reissueLink"});if(!r||!r.token){noti("링크 새로 만들기 실패 — 서버가 새 링크를 주지 않았습니다",true);return;}
+      const url=`${window.location.origin}/o/${r.token}`;try{await navigator.clipboard.writeText(url);noti("새 링크를 만들어 복사했어요 — 예전 링크는 닫혔어요. 주문에 적힌 연락처로만 보내세요");}catch{window.prompt("새 링크입니다. 복사하세요 (예전 링크는 닫혔어요)",url);}
+    }catch(e){noti(`링크 새로 만들기 실패 — 변경되지 않았습니다. ${errKo(e)}`,true);}finally{delete busyIds.current[o._docId];}};
+  const confirmCancel=o=>{const held=o.stockDeducted===true;if(window.confirm(`${o.orderNum} 주문을 취소하시겠습니까? ${held?"잡아 두었던 재고가 되돌아갑니다.":o.stockDeducted===false?"이 주문은 재고를 잡고 있지 않아 재고는 그대로입니다.":"예전 주문이라 재고가 빠졌는지 기록이 없으면 취소되지 않을 수 있습니다."}`))handleOrderAction(o,"cancel",`${o.orderNum} → 취소`);};
+  const renderOrder=o=>{
+    const created=toMs(o.createdAt);const dl=toMs(o.payDeadline);const holds=holdsStock(o);const late=isOverdue(o,now);
+    const tag=(txt,bg,fg)=><span style={{fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:6,background:bg,color:fg}}>{txt}</span>;
+    return <div key={o._docId||o.orderNum} style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:10,border:`1px solid ${C.border}`,borderLeft:`4px solid ${STATUS[o.status]?.color||"#CCC"}`}}>
+      <div style={{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
+        <div>
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4,flexWrap:"wrap"}}>
+            <span style={{fontWeight:800,fontSize:16,color:C.primary}}>{o.orderNum}</span>
+            {o.code&&o.code!==o.orderNum&&<span style={{fontSize:11,color:C.tLight}}>코드 {o.code}</span>}
+            <span style={{fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:6,background:STATUS[o.status]?.bg,color:STATUS[o.status]?.color}}>{STATUS[o.status]?.label}</span>
+            {o.paymentStatus==="refund_needed"&&tag("💸 환불 필요",C.dLight,C.danger)}
+            {holds&&tag(`🔒 재고를 잡고 있어요${created?` · ${ageText(created,now)} 전 주문`:""}`,C.wLight,"#B7791F")}
+            {late&&tag("⏰ 입금 기한 지남",C.dLight,C.danger)}
+          </div>
+          <div style={{fontSize:13,color:C.tLight}}>{o.customer?.name} · {o.phone}</div>
+          {(o.email||o.igHandle)&&<div style={{fontSize:12,color:C.tLight}}>{o.email&&`✉ ${o.email}`}{o.email&&o.igHandle&&" · "}{o.igHandle&&`📷 @${o.igHandle}`}</div>}
+          <div style={{fontSize:12,color:C.tLight}}>{o.customer?.address}, {o.customer?.city}, {o.customer?.state} {o.customer?.zip}</div>
+          <div style={{fontSize:12,color:C.tLight}}>{o.deliveryMethod==="irvine"?"🏠 얼바인 배달":o.deliveryMethod==="buena_park"?"📍 부에나파크 픽업":"🚚 택배"}{o.customer?.gateCode&&` · Gate: ${o.customer.gateCode}`}{o.paymentMethod&&` · ${o.paymentMethod}`}{o.senderName&&` · 보낸 사람: ${o.senderName}`}</div>
+          {(o.paymentStatus||o.fulfillmentStatus)&&<div style={{fontSize:12,color:C.tLight}}>결제: {PAYMENT_KO[o.paymentStatus]||o.paymentStatus||"-"} · 처리: {FULFILL_KO[o.fulfillmentStatus]||o.fulfillmentStatus||"-"}</div>}
+          {dl&&o.status==="pending_payment"&&<div style={{fontSize:12,color:late?C.danger:C.tLight,fontWeight:late?700:400}}>입금 기한: {fmtTime(dl)}</div>}
+        </div>
+        <div style={{textAlign:"right"}}><div style={{fontWeight:800,fontSize:18}}>${(o.total||0).toFixed(2)}</div><div style={{fontSize:11,color:C.tLight}}>{getOrderDate(o)}</div></div>
+      </div>
+      <div style={{margin:"10px 0",padding:"8px 12px",background:"#F8F9FA",borderRadius:8}}>{(o.items||[]).map((it,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"2px 0"}}><span>{it.name} × {it.qty}</span><span style={{fontWeight:600}}>${(it.price*it.qty).toFixed(2)}</span></div>)}{(o.discount||0)>0&&<div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:C.danger}}><span>할인</span><span>-${o.discount.toFixed(2)}</span></div>}<div style={{display:"flex",justifyContent:"space-between",fontSize:12}}><span>배송비</span><span>{o.shipping===0?"무료":`$${(o.shipping||0).toFixed(2)}`}</span></div></div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        {o.status==="pending_payment"&&<button onClick={()=>handleOrderAction(o,"confirm",`${o.orderNum} → 결제 확인`)} style={{...BTNS,background:C.warn}}>💳 결제 확인</button>}
+        {o.status==="payment_submitted"&&<button onClick={()=>handleOrderAction(o,"confirm",`${o.orderNum} → 결제 승인`)} style={{...BTNS,background:C.success}}>✓ 결제 승인</button>}
+        {o.status==="payment_submitted"&&<button onClick={()=>{if(window.confirm(`${o.orderNum}: Venmo/Zelle에서 입금을 찾지 못했나요?\n결제 대기로 돌리고 입금 기한을 24시간 새로 시작합니다.`))handleOrderAction(o,"notFound",`${o.orderNum} → 입금 못 찾음 (결제 대기)`);}} style={{...BTNS,background:"#B7791F"}}>❓ 못 찾음</button>}
+        {o.status==="confirmed"&&<button onClick={()=>handleOrderAction(o,"prepare",`${o.orderNum} → 준비중`)} style={{...BTNS,background:"#2980B9"}}>📦 준비 시작</button>}
+        {(o.status==="preparing"||o.status==="confirmed")&&<div style={{display:"flex",gap:6,alignItems:"center"}}><input value={o.trackingNum||""} onChange={e=>handleTrackingUpdate(o,e.target.value)} placeholder="트래킹 번호" style={{...INP,maxWidth:200,padding:"6px 10px",fontSize:12}}/>{o.trackingNum&&<button onClick={()=>handleOrderAction(o,"ship",`${o.orderNum} → 발송`,{trackingNum:o.trackingNum})} style={{...BTNS,background:"#8E44AD"}}>🚚 발송</button>}</div>}
+        {o.status==="shipped"&&<button onClick={()=>handleOrderAction(o,"deliver",`${o.orderNum} → 배송완료`)} style={{...BTNS,background:"#2C3E50"}}>✓ 배송 완료</button>}
+        {(o.status==="confirmed"||o.status==="preparing")&&(o.deliveryMethod==="irvine"||o.deliveryMethod==="buena_park")&&<button onClick={()=>handleOrderAction(o,"deliver",`${o.orderNum} → ${o.deliveryMethod==="irvine"?"배달":"픽업"} 완료`)} style={{...BTNS,background:"#2C3E50"}}>{o.deliveryMethod==="irvine"?"🏠 배달 완료":"📍 픽업 완료"}</button>}
+        {o.status!=="cancelled"&&o.status!=="delivered"&&o.status!=="shipped"&&<button onClick={()=>confirmCancel(o)} style={{...BTNS,background:"#95A5A6"}}>✕ 취소</button>}
+        {o.status==="cancelled"&&<button onClick={()=>{if(window.confirm(`${o.orderNum} 주문을 되살릴까요?\n재고를 다시 잡고 '결제 확인' 상태로 돌립니다. 재고가 모자라면 되살려지지 않습니다.`))handleOrderAction(o,"revive",`${o.orderNum} → 주문 되살림 (결제 확인)`);}} style={{...BTNS,background:C.primary}}>♻ 주문 되살리기</button>}
+        {o.trackingNum&&<a href={o.trackingNum.trim().toUpperCase().startsWith("1Z")?`https://www.ups.com/track?tracknum=${o.trackingNum.trim()}`:(o.trackingNum.trim().length>=20?`https://tools.usps.com/go/TrackConfirmAction?tLabels=${o.trackingNum.trim()}`:`https://www.fedex.com/fedextrack/?trknbr=${o.trackingNum.trim()}`)} target="_blank" rel="noopener noreferrer" style={{fontSize:11,color:"#8E44AD",fontWeight:600,textDecoration:"underline",cursor:"pointer"}}>📍 {o.trackingNum} →</a>}
+        {PREV_STATUS[o.status]&&<button onClick={()=>{if(window.confirm(`${o.orderNum}: ${STATUS[o.status]?.label} → ${STATUS[PREV_STATUS[o.status]]?.label} 되돌리시겠습니까?`))handleOrderAction(o,"revert",`${o.orderNum} ← ${STATUS[PREV_STATUS[o.status]]?.label}`);}} style={{...BTNS,background:"transparent",color:C.tLight,border:`1px solid ${C.border}`}}>↩ 되돌리기</button>}
+        {o.token&&<button onClick={()=>copyLink(o)} style={{...BTNS,background:"transparent",color:C.primary,border:`1px solid ${C.primary}`}}>🔗 링크 복사</button>}
+        {o.token&&<button onClick={()=>reissueLink(o)} style={{...BTNS,background:"transparent",color:C.tLight,border:`1px solid ${C.border}`}}>🔄 링크 새로 만들기</button>}
+      </div>
+      {o.token&&<div style={{fontSize:11,color:C.tLight,marginTop:6}}>링크는 주문에 적힌 연락처로만 보내세요.</div>}
+      <div style={{marginTop:8}}><button onClick={()=>setOpenEvents(p=>({...p,[o._docId]:!p[o._docId]}))} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12,fontWeight:600,color:C.tLight,fontFamily:"'DM Sans',sans-serif"}}>{openEvents[o._docId]?"▾":"▸"} 주문 기록 보기</button>{openEvents[o._docId]&&<div style={{marginTop:6,padding:"8px 12px",background:"#F8F9FA",borderRadius:8}}><OrderEvents orderId={o._docId}/></div>}</div>
+    </div>;
+  };
   const getOrderDate=o=>{if(o.createdAt?.toDate)return o.createdAt.toDate().toLocaleDateString("ko-KR");if(o.createdAt)return new Date(o.createdAt).toLocaleDateString("ko-KR");return"";};
   const openProductForm=product=>{const init=product?{...product}:{id:`p${Date.now()}`,category:Object.keys(categories)[0]||"babyfood",brand:"",nameEn:"",nameKo:"",price:0,stock:0,image:"📦",sale:false,salePrice:0,active:true,media:[],tiered:[],descKo:"",descEn:"",tags:[],variants:[]};setPfInitial(init);setEditPid(product?product.id:null);setShowPF(true);};
   const handleProductDone=(message,isWarn)=>{setShowPF(false);noti(message,isWarn);};
@@ -330,17 +437,45 @@ function AdminDashboard({onLogout}) {
 
         {loaded&&tab==="orders"&&<div><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16,flexWrap:"wrap",gap:10}}><h2 style={{fontFamily:"'DM Serif Display',serif",fontSize:24,margin:0}}>📦 주문 관리</h2><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button onClick={exportCSV} style={BTN}>📄 배송 CSV</button><label style={{...BTN,background:"#8E44AD",cursor:"pointer",display:"inline-flex",alignItems:"center",gap:4}}>📥 트래킹 CSV 업로드<input type="file" accept=".csv,.xlsx,.xls" style={{display:"none"}} onChange={e=>{handleTrackingCSV(e.target.files[0]);e.target.value="";}}/></label></div></div>
         {csvResult&&(()=>{
-          const r=csvResult;const skipN=r.unpaid.length+r.cancelled.length+r.unknown.length;const bad=skipN+r.noMatch.length+r.failed.length>0;
-          const sum=[[`🚚 발송 처리 ${r.shipped.length}건`,r.shipped.length>0],[`✏️ 번호만 갱신 ${r.tracked.length}건`,r.tracked.length>0],[`➖ 변경 없음 ${r.same.length}건`,false],[`⏭ 건너뜀 ${skipN}건`,skipN>0],[`❓ 일치하는 주문 없음 ${r.noMatch.length}건`,r.noMatch.length>0],[`⚠ 저장 실패 ${r.failed.length}건`,r.failed.length>0]];
-          const grp=[["결제 확인 전이라 건너뜀",r.unpaid,"결제를 확인한 뒤 다시 올려 주세요."],["취소된 주문이라 건너뜀",r.cancelled,""],["알 수 없는 상태라 건너뜀",r.unknown,""],["CSV에 있지만 일치하는 주문 없음",r.noMatch,"주문 번호를 확인해 주세요."],["저장 실패 — 변경되지 않았습니다",r.failed,"인터넷 연결을 확인하고 다시 시도해 주세요."]].filter(g=>g[1].length>0);
+          const r=csvResult;const skipN=r.unpaid.length+r.cancelled.length+r.unknown.length+r.other.length;const bad=skipN+r.noMatch.length+r.failed.length>0;
+          const sum=[[`🚚 발송 처리 ${r.shipped.length}건`,r.shipped.length>0],[`✏️ 송장만 갱신 ${r.tracked.length}건`,r.tracked.length>0],[`➖ 변경 없음 ${r.same.length}건`,false],[`⏭ 건너뜀 ${skipN}건`,skipN>0],[`❓ 일치하는 주문 없음 ${r.noMatch.length}건`,r.noMatch.length>0],[`⚠ 저장 실패 ${r.failed.length}건`,r.failed.length>0]];
+          const grp=[["결제 확인 전이라 건너뜀",r.unpaid,"결제를 확인한 뒤 다시 올려 주세요."],["취소된 주문이라 건너뜀",r.cancelled,""],["알 수 없는 상태라 건너뜀",r.unknown,""],["그 밖의 이유로 건너뜀",r.other,""],["CSV에 있지만 일치하는 주문 없음",r.noMatch,"주문 번호를 확인해 주세요."],["저장 실패 — 변경되지 않았습니다",r.failed,"인터넷 연결을 확인하고 다시 시도해 주세요."]].filter(g=>g[1].length>0);
           return <div role={bad?"alert":"status"} style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:14,border:`1px solid ${C.border}`,borderLeft:`4px solid ${bad?C.danger:C.success}`}}>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10,marginBottom:10}}><div style={{fontWeight:700,fontSize:14}}>📥 트래킹 CSV 업로드 결과</div><button onClick={()=>setCsvResult(null)} aria-label="결과 닫기" style={{...BTNS,background:"transparent",color:C.tLight,border:`1px solid ${C.border}`,flexShrink:0}}>✕ 닫기</button></div>
             <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:grp.length?12:0}}>{sum.map(([l,hi],i)=><span key={i} style={{fontSize:12,fontWeight:600,padding:"4px 10px",borderRadius:14,background:hi?C.pLight:C.bg,color:hi?C.primary:C.tLight}}>{l}</span>)}</div>
             {grp.map(([l,list,hint],i)=><div key={i} style={{background:C.dLight,borderRadius:8,padding:"8px 12px",marginTop:i?8:0}}><div style={{fontSize:12,fontWeight:700,color:C.danger,marginBottom:4}}>{l} ({list.length}건){hint&&<span style={{fontWeight:500,color:C.tLight}}> · {hint}</span>}</div><div style={{fontSize:12,fontWeight:600,lineHeight:1.7,wordBreak:"break-all"}}>{list.join(", ")}</div></div>)}
             {skipN+r.failed.length>0&&<div style={{fontSize:11,color:C.tLight,marginTop:10}}>건너뛴 주문과 저장 실패한 주문은 아무것도 변경되지 않았습니다.</div>}
           </div>;
-        })()}<div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap"}}><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="주문번호, 이름, 전화번호 검색..." style={{...INP,maxWidth:280}}/><select value={oFilter} onChange={e=>setOFilter(e.target.value)} style={{...INP,maxWidth:160}}><option value="all">전체 상태</option>{Object.entries(STATUS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
-        {fOrders.map(o=><div key={o._docId||o.orderNum} style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:10,border:`1px solid ${C.border}`,borderLeft:`4px solid ${STATUS[o.status]?.color||"#CCC"}`}}><div style={{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:8}}><div><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}><span style={{fontWeight:800,fontSize:16,color:C.primary}}>{o.orderNum}</span><span style={{fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:6,background:STATUS[o.status]?.bg,color:STATUS[o.status]?.color}}>{STATUS[o.status]?.label}</span></div><div style={{fontSize:13,color:C.tLight}}>{o.customer?.name} · {o.phone}</div><div style={{fontSize:12,color:C.tLight}}>{o.customer?.address}, {o.customer?.city}, {o.customer?.state} {o.customer?.zip}</div><div style={{fontSize:12,color:C.tLight}}>{o.deliveryMethod==="irvine"?"🏠 얼바인 배달":o.deliveryMethod==="buena_park"?"📍 부에나파크 픽업":"🚚 택배"}{o.customer?.gateCode&&` · Gate: ${o.customer.gateCode}`}{o.paymentMethod&&` · ${o.paymentMethod}`}</div></div><div style={{textAlign:"right"}}><div style={{fontWeight:800,fontSize:18}}>${(o.total||0).toFixed(2)}</div><div style={{fontSize:11,color:C.tLight}}>{getOrderDate(o)}</div></div></div><div style={{margin:"10px 0",padding:"8px 12px",background:"#F8F9FA",borderRadius:8}}>{(o.items||[]).map((it,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"2px 0"}}><span>{it.name} × {it.qty}</span><span style={{fontWeight:600}}>${(it.price*it.qty).toFixed(2)}</span></div>)}{(o.discount||0)>0&&<div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:C.danger}}><span>할인</span><span>-${o.discount.toFixed(2)}</span></div>}<div style={{display:"flex",justifyContent:"space-between",fontSize:12}}><span>배송비</span><span>{o.shipping===0?"무료":`$${(o.shipping||0).toFixed(2)}`}</span></div></div><div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>{o.status==="pending_payment"&&<button onClick={()=>handleOrderStatus(o._docId,"confirmed",`${o.orderNum} → 결제 확인`)} style={{...BTNS,background:C.warn}}>💳 결제 확인</button>}{o.status==="payment_submitted"&&<button onClick={()=>handleOrderStatus(o._docId,"confirmed",`${o.orderNum} → 결제 승인`)} style={{...BTNS,background:C.success}}>✓ 결제 승인</button>}{o.status==="confirmed"&&<button onClick={()=>handleOrderStatus(o._docId,"preparing",`${o.orderNum} → 준비중`)} style={{...BTNS,background:"#2980B9"}}>📦 준비 시작</button>}{(o.status==="preparing"||o.status==="confirmed")&&<div style={{display:"flex",gap:6,alignItems:"center"}}><input value={o.trackingNum||""} onChange={e=>handleTrackingUpdate(o._docId,e.target.value)} placeholder="트래킹 번호" style={{...INP,maxWidth:200,padding:"6px 10px",fontSize:12}}/>{o.trackingNum&&<button onClick={()=>handleOrderStatus(o._docId,"shipped",`${o.orderNum} → 발송`)} style={{...BTNS,background:"#8E44AD"}}>🚚 발송</button>}</div>}{o.status==="shipped"&&<button onClick={()=>handleOrderStatus(o._docId,"delivered",`${o.orderNum} → 배송완료`)} style={{...BTNS,background:"#2C3E50"}}>✓ 배송 완료</button>}{(o.status==="confirmed"||o.status==="preparing")&&(o.deliveryMethod==="irvine"||o.deliveryMethod==="buena_park")&&<button onClick={()=>handleOrderStatus(o._docId,"delivered",`${o.orderNum} → ${o.deliveryMethod==="irvine"?"배달":"픽업"} 완료`)} style={{...BTNS,background:"#2C3E50"}}>{o.deliveryMethod==="irvine"?"🏠 배달 완료":"📍 픽업 완료"}</button>}{o.status!=="cancelled"&&o.status!=="delivered"&&<button onClick={()=>{if(window.confirm(`${o.orderNum} 주문을 취소하시겠습니까? 재고가 복원됩니다.`))handleOrderStatus(o._docId,"cancelled",`${o.orderNum} → 취소`,o.items);}} style={{...BTNS,background:"#95A5A6"}}>✕ 취소</button>}{o.trackingNum&&<a href={o.trackingNum.trim().toUpperCase().startsWith("1Z")?`https://www.ups.com/track?tracknum=${o.trackingNum.trim()}`:(o.trackingNum.trim().length>=20?`https://tools.usps.com/go/TrackConfirmAction?tLabels=${o.trackingNum.trim()}`:`https://www.fedex.com/fedextrack/?trknbr=${o.trackingNum.trim()}`)} target="_blank" rel="noopener noreferrer" style={{fontSize:11,color:"#8E44AD",fontWeight:600,textDecoration:"underline",cursor:"pointer"}}>📍 {o.trackingNum} →</a>}{PREV_STATUS[o.status]&&<button onClick={()=>{if(window.confirm(`${o.orderNum}: ${STATUS[o.status]?.label} → ${STATUS[PREV_STATUS[o.status]]?.label} 되돌리시겠습니까?`))handleOrderStatus(o._docId,PREV_STATUS[o.status],`${o.orderNum} ← ${STATUS[PREV_STATUS[o.status]]?.label}`);}} style={{...BTNS,background:"transparent",color:C.tLight,border:`1px solid ${C.border}`}}>↩ 되돌리기</button>}</div></div>)}</div>}
+        })()}
+        {bulkRes&&<div role={bulkRes.fail.length?"alert":"status"} style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:14,border:`1px solid ${C.border}`,borderLeft:`4px solid ${bulkRes.fail.length?C.danger:C.success}`}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10,marginBottom:8}}><div style={{fontWeight:700,fontSize:14}}>⏰ 기한 지난 주문 취소 결과</div><button onClick={()=>setBulkRes(null)} aria-label="결과 닫기" style={{...BTNS,background:"transparent",color:C.tLight,border:`1px solid ${C.border}`,flexShrink:0}}>✕ 닫기</button></div>
+          <div style={{fontSize:13,marginBottom:bulkRes.fail.length?8:0}}>✓ 취소하고 재고 되돌림 {bulkRes.ok.length}건{bulkRes.fail.length>0&&` · ⚠ 실패 ${bulkRes.fail.length}건`}</div>
+          {bulkRes.fail.length>0&&<div style={{background:C.dLight,borderRadius:8,padding:"8px 12px",fontSize:12,lineHeight:1.7}}>{bulkRes.fail.map((f,i)=><div key={i}>{f}</div>)}<div style={{color:C.tLight,marginTop:4}}>실패한 주문은 변경되지 않았습니다.</div></div>}
+        </div>}
+        {overdue.length>0&&<div style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:14,border:`1px solid ${C.danger}55`,borderLeft:`4px solid ${C.danger}`}}>
+          <div style={{fontWeight:700,fontSize:15,marginBottom:4}}>⏰ 기한 지남 ({overdue.length}건)</div>
+          <div style={{fontSize:12,color:C.tLight,marginBottom:10}}>입금 기한(주문 후 24시간)이 지났는데 재고를 잡고 있는 주문이에요. Venmo와 Zelle에서 입금이 없는 것을 확인한 뒤 취소하면 재고가 돌아옵니다.</div>
+          {overdue.map(o=><label key={o._docId} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 0",borderTop:`1px solid ${C.border}`,cursor:"pointer",flexWrap:"wrap"}}><input type="checkbox" checked={!!selOver[o._docId]} onChange={e=>setSelOver(p=>({...p,[o._docId]:e.target.checked}))}/><span style={{fontWeight:700,color:C.primary}}>{o.orderNum}</span><span style={{fontSize:12}}>{o.customer?.name}</span><span style={{fontSize:12,fontWeight:600}}>${(o.total||0).toFixed(2)}</span><span style={{fontSize:11,color:C.danger}}>기한 {fmtTime(toMs(o.payDeadline))} · {ageText(toMs(o.payDeadline),now)} 지남</span><span style={{fontSize:11,color:C.tLight}}>{(o.items||[]).map(i=>`${i.name} ×${i.qty}`).join(", ")}</span></label>)}
+          <div style={{display:"flex",gap:8,marginTop:10,flexWrap:"wrap"}}><button onClick={()=>setSelOver(Object.fromEntries(overdue.map(o=>[o._docId,true])))} style={{...BTNS,background:"transparent",color:C.primary,border:`1px solid ${C.primary}`}}>전체 선택</button><button onClick={handleBulkCancel} disabled={bulkBusy||!overdue.some(o=>selOver[o._docId])} style={{...BTNS,background:C.danger,opacity:bulkBusy||!overdue.some(o=>selOver[o._docId])?0.5:1}}>{bulkBusy?"취소하는 중…":"취소하고 재고 돌려놓기"}</button></div>
+        </div>}
+        {cleanup.length>0&&<div style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:14,border:`1px solid ${C.warn}66`,borderLeft:`4px solid ${C.warn}`}}>
+          <div style={{fontWeight:700,fontSize:15,marginBottom:4}}>🧹 정리 필요 ({cleanup.length}건)</div>
+          <div style={{fontSize:12,color:C.tLight,marginBottom:10}}>재고를 잡고 있는지 확실하지 않은 진행 중 주문이에요 (예전 방식으로 받은 주문). 하나씩 골라 주세요.</div>
+          {cleanup.map(o=><div key={o._docId} style={{padding:"10px 0",borderTop:`1px solid ${C.border}`}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:4}}><span style={{fontWeight:700,color:C.primary}}>{o.orderNum}</span><span style={{fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:6,background:STATUS[o.status]?.bg,color:STATUS[o.status]?.color}}>{STATUS[o.status]?.label}</span><span style={{fontSize:12}}>{o.customer?.name}</span><span style={{fontSize:12,fontWeight:600}}>${(o.total||0).toFixed(2)}</span><span style={{fontSize:11,color:C.tLight}}>{getOrderDate(o)}</span></div>
+            <div style={{fontSize:12,color:C.tLight,marginBottom:2}}>{(o.items||[]).map(i=>`${i.name} ×${i.qty}`).join(", ")}</div>
+            <div style={{fontSize:12,marginBottom:6}}>{cleanupReason(o)}</div>
+            <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+              {cleanupKind(o)==="no"&&<button onClick={()=>{if(window.confirm(`${o.orderNum}: 지금 재고를 잡을까요? ${o.status==="pending_payment"?"입금 기한이 24시간 새로 시작됩니다. ":""}재고가 모자라면 잡히지 않습니다.`))handleOrderAction(o,"hold",`${o.orderNum} → 재고 잡음`);}} style={{...BTNS,background:C.primary}}>🔒 재고 잡기</button>}
+              {cleanupKind(o)==="unknown"&&<button onClick={()=>{if(window.confirm(`${o.orderNum}: 이 주문의 재고는 이미 빠져 있다고 표시할까요? (재고 수는 바뀌지 않고, 이후 취소하면 재고가 되돌아갑니다)`))handleOrderAction(o,"markHeld",`${o.orderNum} → 재고 이미 빠져 있음`);}} style={{...BTNS,background:"#2980B9"}}>✓ 이미 빠져 있음</button>}
+              {cleanupKind(o)==="unknown"&&<button onClick={()=>{if(window.confirm(`${o.orderNum}: 이 주문의 재고는 아직 빠지지 않았다고 표시할까요? (재고 수는 바뀌지 않아요)`))handleOrderAction(o,"markNotHeld",`${o.orderNum} → 재고 아직 안 빠짐`);}} style={{...BTNS,background:"#8E44AD"}}>✗ 아직 안 빠짐</button>}
+              <button onClick={()=>confirmCancel(o)} style={{...BTNS,background:"#95A5A6"}}>✕ 취소</button>
+            </div>
+          </div>)}
+        </div>}
+        <div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap"}}><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="주문번호, 이름, 전화번호 검색..." style={{...INP,maxWidth:280}}/><select value={oFilter} onChange={e=>setOFilter(e.target.value)} style={{...INP,maxWidth:160}}><option value="all">전체 상태</option>{Object.entries(STATUS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
+        {fOrders.length===0&&<div style={{textAlign:"center",color:C.tLight,padding:"30px 0",fontSize:13}}>주문이 없습니다</div>}
+        {fOrders.map(renderOrder)}</div>}
 
         {loaded&&tab==="products"&&(()=>{
           const base=[...products].filter(p=>{
@@ -443,7 +578,7 @@ function AdminDashboard({onLogout}) {
                 </div>
               </div>)}
             </div>
-            {showPF&&pfInitial&&<ProductFormModal initialData={pfInitial} initialCategories={categories} editPid={editPid} onDone={handleProductDone} onClose={()=>setShowPF(false)}/>}
+            {showPF&&pfInitial&&<ProductFormModal initialData={pfInitial} initialCategories={categories} editPid={editPid} liveProducts={productsRef} onDone={handleProductDone} onClose={()=>setShowPF(false)}/>}
           </div>;
         })()}
 
@@ -512,8 +647,8 @@ function AdminDashboard({onLogout}) {
             {iDragOverIdx===idx&&iDragIdx!==null&&iDragIdx!==idx&&<div style={{position:"absolute",top:4,right:8,background:C.accent,color:"#FFF",fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:8,zIndex:2,animation:"si .2s ease"}}>{iGetDir(iDragIdx,idx)}</div>}
             {iDragIdx===idx&&<div style={{position:"absolute",top:4,right:8,background:C.primary,color:"#FFF",fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:8,zIndex:2}}>✊ 드래그 중</div>}
             <div style={{flexShrink:0,width:36,height:36,borderRadius:6,overflow:"hidden",background:"#F0EDE8",display:"flex",alignItems:"center",justifyContent:"center"}}>{p.media?.length>0&&p.media[0].url?<img src={p.media[0].url} alt="" style={{width:"100%",height:"100%",objectFit:"contain"}} loading="lazy" draggable={false}/>:<span style={{fontSize:18}}>{p.image||"📦"}</span>}</div>
-            <div style={{flex:1,minWidth:0}}><div style={{fontSize:13,fontWeight:700,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.brand&&<span style={{fontSize:10,color:C.accent,fontWeight:600,marginRight:4}}>{p.brand}</span>}{p.nameKo}</div><div style={{fontSize:11,color:C.tLight}}>{categories[p.category]||p.category} · ${(p.sale?p.salePrice:p.price||0).toFixed(2)}</div></div>
-            {p.variants?.length>0?<div style={{display:"flex",flexDirection:"column",gap:4,flexShrink:0}} onMouseDown={e=>e.stopPropagation()}>{p.variants.map((v,vi)=><div key={vi} style={{display:"flex",gap:4,alignItems:"center"}}><span style={{fontSize:11,color:C.tLight,minWidth:50,textAlign:"right"}}>{v.label}</span><span style={{fontWeight:700,padding:"2px 8px",borderRadius:6,fontSize:11,background:(v.stock||0)===0?C.dLight:(v.stock||0)<=5?C.wLight:C.pLight,color:(v.stock||0)===0?C.danger:(v.stock||0)<=5?C.warn:C.primary,minWidth:24,textAlign:"center"}}>{v.stock||0}</span><button onClick={()=>{const nv=[...p.variants];nv[vi]={...nv[vi],stock:Math.max(0,(nv[vi].stock||0)-1)};updateProduct(p.id,{variants:nv}).then(()=>noti(`${p.nameKo} ${v.label}: ${nv[vi].stock}`)).catch(e=>noti(`재고 저장 실패 — 변경이 저장되지 않았습니다.${errTxt(e)}`,true));}} style={{...BTNS,padding:"3px 8px",fontSize:11,background:C.tLight}}>−</button><input value={v.stock||0} onChange={e=>{const val=Math.max(0,parseInt(e.target.value)||0);const nv=[...p.variants];nv[vi]={...nv[vi],stock:val};if(stockTimers.current[`${p.id}_${vi}`])clearTimeout(stockTimers.current[`${p.id}_${vi}`]);setProducts(prev=>prev.map(pr=>pr.id===p.id?{...pr,variants:nv}:pr));stockTimers.current[`${p.id}_${vi}`]=setTimeout(()=>{updateProduct(p.id,{variants:nv}).catch(e=>noti(`재고 저장 실패 — 변경이 저장되지 않았습니다. 화면의 숫자는 실제와 다를 수 있으니 새로고침해서 확인해 주세요.${errTxt(e)}`,true));},500);}} style={{width:36,textAlign:"center",border:`1px solid ${C.border}`,borderRadius:4,padding:2,fontSize:11,fontFamily:"'DM Sans',sans-serif"}}/><button onClick={()=>{const nv=[...p.variants];nv[vi]={...nv[vi],stock:(nv[vi].stock||0)+1};updateProduct(p.id,{variants:nv}).then(()=>noti(`${p.nameKo} ${v.label}: ${nv[vi].stock}`)).catch(e=>noti(`재고 저장 실패 — 변경이 저장되지 않았습니다.${errTxt(e)}`,true));}} style={{...BTNS,padding:"3px 8px",fontSize:11}}>+</button></div>)}</div>:<>
+            <div style={{flex:1,minWidth:0}}><div style={{fontSize:13,fontWeight:700,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.brand&&<span style={{fontSize:10,color:C.accent,fontWeight:600,marginRight:4}}>{p.brand}</span>}{p.nameKo}</div><div style={{fontSize:11,color:C.tLight}}>{categories[p.category]||p.category} · ${(p.sale?p.salePrice:p.price||0).toFixed(2)}</div>{heldMap[p.id]?.total>0&&<div style={{fontSize:11,color:"#B7791F"}}>🔒 주문이 잡고 있는 수량 {heldMap[p.id].total}개 <span style={{color:C.tLight}}>(위 재고에서는 이미 빠져 있어요)</span></div>}</div>
+            {p.variants?.length>0?<div style={{display:"flex",flexDirection:"column",gap:4,flexShrink:0}} onMouseDown={e=>e.stopPropagation()}>{p.variants.map((v,vi)=><div key={vi} style={{display:"flex",gap:4,alignItems:"center"}}><span style={{fontSize:11,color:C.tLight,minWidth:50,textAlign:"right"}}>{v.label}</span><span style={{fontWeight:700,padding:"2px 8px",borderRadius:6,fontSize:11,background:(v.stock||0)===0?C.dLight:(v.stock||0)<=5?C.wLight:C.pLight,color:(v.stock||0)===0?C.danger:(v.stock||0)<=5?C.warn:C.primary,minWidth:24,textAlign:"center"}}>{v.stock||0}</span><button onClick={()=>handleStockChange(p.id,(v.stock||0)-1,v.label)} style={{...BTNS,padding:"3px 8px",fontSize:11,background:C.tLight}}>−</button><input value={v.stock||0} onChange={e=>handleStockChange(p.id,parseInt(e.target.value)||0,v.label)} style={{width:36,textAlign:"center",border:`1px solid ${C.border}`,borderRadius:4,padding:2,fontSize:11,fontFamily:"'DM Sans',sans-serif"}}/><button onClick={()=>handleStockChange(p.id,(v.stock||0)+1,v.label)} style={{...BTNS,padding:"3px 8px",fontSize:11}}>+</button>{heldMap[p.id]?.flavors?.[v.label]>0&&<span title="활성 주문이 잡고 있는 수량 (위 재고에서는 이미 빠져 있어요)" style={{fontSize:10,color:"#B7791F",whiteSpace:"nowrap"}}>🔒 {heldMap[p.id].flavors[v.label]}</span>}</div>)}</div>:<>
             <span style={{fontWeight:700,padding:"3px 10px",borderRadius:6,fontSize:12,background:p.stock===0?C.dLight:p.stock<=5?C.wLight:C.pLight,color:p.stock===0?C.danger:p.stock<=5?C.warn:C.primary,flexShrink:0}}>{p.stock}</span>
             <div style={{display:"flex",gap:4,alignItems:"center",flexShrink:0}} onMouseDown={e=>e.stopPropagation()}><button onClick={()=>handleStockChange(p.id,p.stock-1)} style={{...BTNS,padding:"6px 10px",background:C.tLight}}>−</button><input value={p.stock} onChange={e=>handleStockChange(p.id,parseInt(e.target.value)||0)} style={{width:44,textAlign:"center",border:`1px solid ${C.border}`,borderRadius:6,padding:4,fontSize:13,fontFamily:"'DM Sans',sans-serif"}}/><button onClick={()=>handleStockChange(p.id,p.stock+1)} style={{...BTNS,padding:"6px 10px"}}>+</button></div></>}
           </div>)}</div></div>;
