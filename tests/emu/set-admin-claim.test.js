@@ -28,7 +28,7 @@ test("CLI sets the claim against the emulator and prints the uid", async () => {
   const { uid } = await auth.createUser({ email: "b@example.test" });
   const r = spawnSync("node", ["scripts/set-admin-claim.mjs", "b@example.test"], { env: process.env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(r.stdout.includes(uid) && r.stdout.includes("admin claim set"), r.stdout);
+  assert.ok(r.stdout.includes(uid) && r.stdout.includes("admin claim set") && r.stdout.includes("target: emulator"), r.stdout);
   assert.equal((await auth.getUser(uid)).customClaims.admin, true);
 });
 

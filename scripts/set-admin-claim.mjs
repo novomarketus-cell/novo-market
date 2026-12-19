@@ -25,7 +25,10 @@ async function main(email) {
   if (!emulator && !process.env.GOOGLE_APPLICATION_CREDENTIALS)
     throw new Error("Set GOOGLE_APPLICATION_CREDENTIALS (service account key path) or FIREBASE_AUTH_EMULATOR_HOST (emulator) first.");
   initializeApp(emulator ? { projectId: process.env.GCLOUD_PROJECT || "demo-novo" } : undefined);
-  const uid = await setAdminClaim(getAuth(), email);
+  const auth = getAuth();
+  const uid = await setAdminClaim(auth, email);
+  if ((await auth.getUser(uid)).customClaims?.admin !== true) throw new Error("admin claim NOT set");
+  console.log(`target: ${emulator ? "emulator" : "real project (service account key)"}`);
   console.log(`${email} (uid ${uid}): admin claim set`);
 }
 

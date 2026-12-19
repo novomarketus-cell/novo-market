@@ -4,8 +4,7 @@ service cloud.firestore {
     function isAdmin() {
       return request.auth != null && 'admin' in request.auth.token && request.auth.token.admin == true;
     }
-    // Phase 0 only: the customer page still deducts stock from the browser, so a
-    // non-admin may change `stock` and the `stock` of existing variants, nothing else.
+    // Stock values only (see tests/rules): the product's `stock` and the `stock` of existing variants.
     function onlyStockChanged() {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       return changed.hasOnly(['stock', 'variants'])
@@ -40,7 +39,7 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
-    // Phase 0 only: locked in Phase 1.
+    // Phase 0: unchanged; phase 1 moves order writes to the server.
     match /orders/{orderId} {
       allow read, write: if true;
     }

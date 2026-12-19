@@ -5,7 +5,7 @@ import {
   assertSucceeds,
   assertFails,
 } from "@firebase/rules-unit-testing";
-import { setLogLevel, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection } from "firebase/firestore";
+import { setLogLevel, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, runTransaction } from "firebase/firestore";
 import { ref, uploadBytes, getBytes } from "firebase/storage";
 
 setLogLevel("error");
@@ -52,6 +52,8 @@ async function seed() {
     await setDoc(doc(db, "products/p3"), { nameKo: "변형", price: 9, stock: 5, variants: V3.map((v) => ({ ...v })) });
     await setDoc(doc(db, "products/p4"), { nameKo: "단품", price: 9, stock: 5 });
     await setDoc(doc(db, "products/p5"), { nameKo: "무재고변형", price: 9, variants: [{ label: "A", price: 9 }, { label: "B", price: 9, stock: 1 }] });
+    await setDoc(doc(db, "products/p6"), { nameKo: "빈변형", price: 9, stock: 5, variants: [] });
+    await setDoc(doc(db, "products/p7"), { nameKo: "재고없음", price: 9 });
     await setDoc(doc(db, "products/p20"), { nameKo: "스무개", price: 9, variants: variantsN(20) });
     await setDoc(doc(db, "products/p21"), { nameKo: "스물하나", price: 9, variants: variantsN(21) });
     await setDoc(doc(db, "promos/SAVE10"), { code: "SAVE10", percent: 10 });
@@ -124,6 +126,11 @@ t("orders stay open in phase 0", async () => {
   await assertSucceeds(deleteDoc(doc(db, "orders/o1")));
 });
 
+t("anyone lists products, categories, promos and orders", async () => {
+  for (const name of ["products", "categories", "promos", "orders"])
+    await assertSucceeds(getDocs(collection(asAnon(), name)));
+});
+
 t("unknown collections are closed", async () => {
   await assertFails(getDoc(doc(asAnon(), "secrets/x")));
   await assertFails(getDoc(doc(asAdmin(), "secrets/x")));
@@ -139,6 +146,12 @@ t("storage: admin uploads an image and a video", async () => {
   );
   await assertSucceeds(
     uploadBytes(ref(st(admin), "products/p1/v.mp4"), bytes(), { contentType: "video/mp4" }),
+  );
+});
+
+t("storage: admin uploads a quicktime video", async () => {
+  await assertSucceeds(
+    uploadBytes(ref(st(admin), "products/p1/q.mov"), bytes(), { contentType: "video/quicktime" }),
   );
 });
 
@@ -208,4 +221,31 @@ t("admin changes a variant's price and adds a variant", async () => {
     updateDoc(doc(db, "products/p3"), { variants: V3.map((v, i) => (i === 0 ? { ...v, price: 1 } : v)) }),
   );
   await assertSucceeds(updateDoc(doc(db, "products/p3"), { variants: [...V3, { label: "D", price: 9, stock: 1 }] }));
+});
+
+// The way the app writes stock (see deductStockTransaction / restoreStockTransaction in src/firebase.js).
+t("anon transaction updates one product twice (two flavors of the same product)", async () => {
+  const db = asAnon();
+  const p3 = doc(db, "products/p3");
+  await assertSucceeds(
+    runTransaction(db, async (transaction) => {
+      const { variants } = (await transaction.get(p3)).data();
+      transaction.update(p3, { variants: withStock(variants, 0, variants[0].stock - 1) });
+      transaction.update(p3, { variants: withStock(variants, 1, variants[1].stock - 1) });
+    }),
+  );
+});
+
+t("anon restore: stock-only update on a product that has no stock field", async () => {
+  await assertSucceeds(updateDoc(doc(asAnon(), "products/p7"), { stock: 3 }));
+});
+
+t("anon plain stock update on a product whose variants is []", async () => {
+  await assertSucceeds(updateDoc(doc(asAnon(), "products/p6"), { stock: 4 }));
+});
+
+t("a claim of the string admin: \"true\" is not admin", async () => {
+  const db = fs(env.authenticatedContext("s1", { admin: "true" }));
+  await assertFails(setDoc(doc(db, "products/p9"), { nameKo: "새", price: 1, stock: 1 }));
+  await assertFails(setDoc(doc(db, "categories/x"), { name: "x" }));
 });
