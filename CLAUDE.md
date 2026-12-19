@@ -6,15 +6,15 @@ React와 Firebase를 기반으로 한 아기 음식/이유식 전문 이커머�
 ## 1. Tech Stack
 - **Frontend:** React (Functional Components, Hooks), Vite 빌드 (`npm run dev` / `npm run build` → `dist`)
 - **Backend & DB:** Firebase 프로젝트 `novo-market-us` (Firestore, Storage, Auth) - `src/firebase.js`에서 함수를 import 하여 사용
-- **Styling:** 외부 CSS 프레임워크(Tailwind 등)를 사용하지 않고 **Inline CSS** 사용. 예외로 `src/styles.css`에 전역 스타일, 폰트, 태블릿/데스크톱용 `@media` 오버라이드가 있습니다(모바일 기본값은 컴포넌트 인라인).
-- **Icons:** 아이콘 라이브러리 대신 **Emoji** 사용을 기본으로 함
+- **Styling:** 외부 CSS 프레임워크(Tailwind 등)를 사용하지 않고 **Inline CSS** 사용. 예외로 `src/styles.css`에 전역 스타일, 폰트, 눌림·포커스 효과가 있습니다. 고객 페이지의 데스크톱 레이아웃은 컴포넌트 안에서 `useWidth()`로 나눕니다(`wide` = 960px 이상).
+- **Icons:** 아이콘 라이브러리를 쓰지 않습니다. 관리자 페이지는 **Emoji**, 고객 페이지는 파일 안의 인라인 SVG 세트(`Ico` + `I.home`, `I.bag` 등)를 씁니다.
 
 ## 2. Architecture & UI Rules (매우 중요)
 - **Inline Styles:** 모든 스타일은 컴포넌트 내부에 인라인 객체로 정의되어 있습니다. 코드를 추가할 때 기존에 정의된 테마 상수(C, B, BTN, INP 등)를 반드시 재사용하세요.
-  - 예 (Customer): `C = { bg:"#FAF8F4", pri:"#2F8576", acc:"#D85674", danger:"#D94A4A", ... }` (같은 색이 `src/styles.css`의 `--novo-*` CSS 변수에도 있음)
+  - 예 (Customer): `C = { ink:"#1D1D1F", pri:"#2E7D45", priL:"#EAF5EC", sale:"#CF3B4C", danger:"#C8323F", fill:"#F5F5F7", ... }` (같은 색이 `src/styles.css`의 `--novo-*` CSS 변수에도 있음)
   - 예 (Admin): `C = { bg:"#F0F2F5", primary:"#2D5A3D", accent:"#D4956A", ... }`
 - **I18n (다국어):** 고객 페이지는 한국어(ko)와 영어(en)를 지원합니다. 하드코딩된 텍스트를 피하고 반드시 `T` 객체(Dictionary)에 언어별 텍스트를 추가한 뒤, `t.키워드` 형태로 렌더링하세요.
-- **Font:** 고객 페이지는 `Pretendard`(+ `Inter`)를 씁니다. `src/styles.css`가 `.novo-app` 안의 인라인 `Nunito`/`Playfair Display`를 `!important`로 덮어씁니다. 관리자 페이지는 인라인 `DM Sans`, `DM Serif Display`.
+- **Font:** 고객 페이지는 본문에 `Pretendard`(상수 `FT`), 제목·가격에 나눔스퀘어라운드(`NV Round`, 상수 `FD`)를 씁니다. 두 폰트 모두 `src/styles.css`에서 불러옵니다. 관리자 페이지는 인라인 `DM Sans`, `DM Serif Display`.
 
 ## 3. Core Business Logic (절대 임의로 수정하지 말 것)
 1. **결제 및 재고 차감 로직 (Deferred Payment):**

@@ -1,46 +1,45 @@
-/* NOVO MARKET — global styles + desktop overrides
- * Mobile defaults stay in the component (inline). This file widens
- * the layout on tablet/desktop and adds the polish that makes it
- * feel like a real e-commerce site (hover states, multi-col grid,
- * hidden bottom nav, sticky pro header).
+/* NOVO MARKET — global styles
+ * Layout and colors live inline in the components (theme constants C, B, BTN, INP … in
+ * src/novo-market-v2.jsx). This file holds the fonts, resets and the few rules inline styles
+ * can't express: focus ring, press effect, hidden scrollbars, reduced motion.
  */
 
-@import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.css");
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap");
+/* Pretendard for text; the dynamic subset only downloads the glyphs a page uses */
+@import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css");
 
+/* NanumSquareRound for prices, numbers and the logo on the customer page */
+@font-face {
+  font-family: "NV Round";
+  font-weight: 400;
+  font-display: swap;
+  src: url("https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundR.woff2") format("woff2"),
+       url("https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundR.woff") format("woff");
+}
+@font-face {
+  font-family: "NV Round";
+  font-weight: 700;
+  font-display: swap;
+  src: url("https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundB.woff2") format("woff2"),
+       url("https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundB.woff") format("woff");
+}
+@font-face {
+  font-family: "NV Round";
+  font-weight: 800;
+  font-display: swap;
+  src: url("https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundEB.woff2") format("woff2"),
+       url("https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundEB.woff") format("woff");
+}
+
+/* Same colors as the customer page's C constant */
 :root {
-  --novo-pri: #2F8576;        /* deeper, premium teal */
-  --novo-pri-l: #E6F0EC;
-  --novo-acc: #D85674;        /* confident rose */
-  --novo-acc-l: #FBEEF1;
-  --novo-txt: #111111;
-  --novo-mid: #4A4A4A;
-  --novo-light: #8A8A8A;
-  --novo-bdr: #E8E2D9;
-  --novo-page: #ECE7DF;       /* warm neutral that frames the white app */
-  --novo-app-bg: #FAF8F4;     /* clean off-white inside the app */
-}
-
-/* Override the Nunito + Playfair inline fonts everywhere via !important.
-   !important in CSS beats inline styles, so we don't need to edit 24
-   inline style declarations. */
-.novo-app,
-.novo-app *,
-.novo-app input,
-.novo-app button,
-.novo-app textarea,
-.novo-app select {
-  font-family: "Pretendard Variable", "Pretendard", "Inter",
-    -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif !important;
-  font-feature-settings: "ss01", "ss02", "tnum";
-}
-
-/* Display headings — same family but tighter, more modern */
-.novo-app h1,
-.novo-app h2,
-.novo-app h3 {
-  letter-spacing: -0.02em !important;
-  font-weight: 800 !important;
+  --novo-pri: #2E7D45;
+  --novo-pri-d: #22603A;
+  --novo-pri-l: #EAF5EC;
+  --novo-ink: #1D1D1F;
+  --novo-mid: #6E6E73;
+  --novo-line: #E5E5EA;
+  --novo-fill: #F5F5F7;
+  --novo-sale: #CF3B4C;
 }
 
 * { box-sizing: border-box; }
@@ -48,16 +47,16 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: var(--novo-page);
-  color: var(--novo-txt);
+  background: #FFFFFF;
+  color: var(--novo-ink);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
 body {
-  font-family: "Pretendard Variable", "Pretendard", "Inter",
-    -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont,
+    "Apple SD Gothic Neo", "Segoe UI", system-ui, sans-serif;
 }
 
 img { display: block; max-width: 100%; }
@@ -68,109 +67,38 @@ button { font-family: inherit; }
 @media (min-width: 768px) {
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: #D8D2C9; border-radius: 10px; }
-  ::-webkit-scrollbar-thumb:hover { background: #BFB7AA; }
+  ::-webkit-scrollbar-thumb { background: #D1D1D6; border-radius: 10px; }
+  ::-webkit-scrollbar-thumb:hover { background: #AEAEB2; }
 }
 
-/* ───────────────────────────────────────────────
-   DESKTOP / TABLET — open up the mobile-locked layout
-   ─────────────────────────────────────────────── */
-@media (min-width: 768px) {
-  .novo-app {
-    max-width: 1240px !important;
-    background: #FFF !important;
-    box-shadow: 0 0 80px rgba(40, 30, 20, 0.06);
-    padding-bottom: 64px !important;
-    min-height: 100vh;
-  }
+/* ─── Customer page (.nv) ─── */
+.nv { -webkit-tap-highlight-color: transparent; }
 
-  /* Sticky header — wider, with breathing room */
-  .novo-header {
-    padding: 18px 40px 16px !important;
-    border-bottom: 1px solid #EFEAE3;
-    box-shadow: none !important;
-  }
-  .novo-header img { width: 52px !important; height: 52px !important; }
-  .novo-header [data-novo-brand] { font-size: 18px !important; letter-spacing: 0 !important; }
-  .novo-header [data-novo-tag] { font-size: 11px !important; }
+/* Buttons sink a little when pressed */
+.nv button { transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+.nv button:active:not(:disabled) { transform: scale(.97); }
 
-  /* Push body content off the screen edges on desktop */
-  .novo-section { padding-left: 40px !important; padding-right: 40px !important; }
+/* Inputs show the brand color while typing */
+.nv .nv-inp:focus { border-color: var(--novo-pri) !important; }
 
-  /* Product grid — real multi-column shop */
-  .novo-grid {
-    grid-template-columns: repeat(4, 1fr) !important;
-    gap: 24px !important;
-  }
-  .novo-grid > div { border-radius: 14px !important; }
+/* Horizontal rows scroll without a visible scrollbar */
+.nv-scroll { scrollbar-width: none; }
+.nv-scroll::-webkit-scrollbar { display: none; }
 
-  /* Card hover lift */
-  .novo-card {
-    transition: transform .25s ease, box-shadow .25s ease !important;
-  }
-  .novo-card:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 14px 32px rgba(40, 30, 20, 0.12) !important;
-  }
-  .novo-card:active { transform: translateY(-2px) !important; }
-
-  /* Hide the mobile bottom tab bar — desktop uses the header */
-  .novo-bottom-nav { display: none !important; }
-
-  /* Show the in-header nav links on desktop */
-  .novo-nav-link {
-    display: inline-flex !important;
-    align-items: center;
-    border-radius: 8px !important;
-  }
-  .novo-nav-link:hover { background: #F4F0EB !important; }
-
-  /* Header search bar — desktop only (Amazon/Shopify pattern) */
-  .novo-header-search {
-    display: flex !important;
-  }
-  .novo-header-search:focus-within {
-    background: #FFF !important;
-    box-shadow: 0 0 0 2px var(--novo-pri);
-  }
-
-  /* Hide the in-page shop search on desktop since the header has it */
-  .novo-shop-search { display: none !important; }
-
-  /* Hero banner stretches out */
-  .novo-hero {
-    padding: 14px 20px !important;
-    font-size: 13px !important;
-  }
-
-  /* Product detail page — gallery left, info right */
-  .novo-pdp-page { padding: 24px 40px 80px !important; }
-  .novo-pdp {
-    display: grid;
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-    gap: 56px;
-    align-items: start;
-  }
-  .novo-pdp-info { margin-top: 0 !important; }
-  .novo-pdp-gallery {
-    position: sticky;
-    top: 96px;
-  }
+@media (hover: hover) {
+  .nv-lift:hover { filter: brightness(.98); }
 }
 
-@media (min-width: 1100px) {
-  .novo-grid {
-    grid-template-columns: repeat(5, 1fr) !important;
-  }
+@media (prefers-reduced-motion: reduce) {
+  .nv * { transition: none !important; scroll-behavior: auto !important; }
 }
 
-/* Subtle focus ring for accessibility */
+/* Focus ring for keyboard users */
 button:focus-visible,
 input:focus-visible,
+select:focus-visible,
 a:focus-visible {
   outline: 2px solid var(--novo-pri);
   outline-offset: 2px;
 }
-
-/* Smoother card press on mobile */
-.novo-card:active { transform: scale(0.98); }
+.nv :focus-visible { outline: 3px solid var(--novo-pri); outline-offset: 2px; }
