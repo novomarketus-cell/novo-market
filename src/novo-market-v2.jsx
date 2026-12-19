@@ -32,7 +32,7 @@ const eunNeun = n => { const c = String(n).trim().replace(/\)$/, "").slice(-1).c
 const STORE = getStore();
 // Checkout details: only the fields persist.js lists (INFO_FIELDS) are read or written; the gate code is never kept.
 // Each stored value goes through the same rule as handleInfoChange, so it can't hold anything a typed value couldn't.
-const INFO_RULE = { ig: v => englishOnly(v).replace(/\s/g, "").slice(0, 40), phone: formatPhone, state: v => englishOnly(v).toUpperCase().slice(0, 2), zip: v => v.replace(/\D/g, "").slice(0, 5), name: v => englishOnly(v).toUpperCase(), addr: v => englishOnly(v).toUpperCase(), city: v => englishOnly(v).toUpperCase() };
+const INFO_RULE = { email: v => englishOnly(v).replace(/\s/g, "").slice(0, 120), ig: v => englishOnly(v).replace(/\s/g, "").slice(0, 40), phone: formatPhone, state: v => englishOnly(v).toUpperCase().slice(0, 2), zip: v => v.replace(/\D/g, "").slice(0, 5), name: v => englishOnly(v).toUpperCase(), addr: v => englishOnly(v).toUpperCase(), city: v => englishOnly(v).toUpperCase() };
 const BLANK_INFO = { name:"", phone:"", email:"", ig:"", addr:"", city:"", state:"", zip:"", gateCode:"" }; // the form's own fields; a field missing from storage stays empty
 const cleanInfo = i => ({ ...BLANK_INFO, ...Object.fromEntries(INFO_FIELDS.map(k => [k, (INFO_RULE[k] || englishOnly)(typeof i[k] === "string" ? i[k] : "")])) });
 const savedInfo = () => { const s = unpackInfo(loadJSON(STORE, INFO_KEY)); return s ? cleanInfo(s.info) : null; };
@@ -156,7 +156,7 @@ const T = {
     noteSold:name => `${name} is sold out, so it was taken out`,
     noteCut:(name, q) => `${name}: only ${q} left in stock, so the quantity was lowered`,
     remember:"Remember my details on this device",
-    rememberD:"Saved only on this phone or computer. Gate code and payment details are never saved. Unchecking erases them right away.",
+    rememberD:"Your name, phone, email and address are saved only on this phone or computer. Gate code and payment details are never saved. Unchecking erases them right away.",
     prevImg:"Previous photo", nextImg:"Next photo",
     ea:" ea", added:"Added to cart",
     empty:"Your cart is empty", shopNow:"Browse products", tierOn:"bulk price",
@@ -260,7 +260,7 @@ const T = {
     noteSold:name => `${name}${eunNeun(name)} 품절이라 빼 두었어요`,
     noteCut:(name, q) => `${name}${eunNeun(name)} 재고가 ${q}개만 남아 수량을 줄였어요`,
     remember:"이 기기에 내 정보 기억하기",
-    rememberD:"이 휴대폰이나 컴퓨터에만 저장돼요. 게이트 코드와 결제 정보는 저장하지 않고, 체크를 풀면 바로 지워요.",
+    rememberD:"이름, 전화번호, 이메일, 주소는 이 휴대폰이나 컴퓨터에만 저장돼요. 게이트 코드와 결제 정보는 저장하지 않고, 체크를 풀면 바로 지워요.",
     prevImg:"이전 사진", nextImg:"다음 사진",
     ea:"개", added:"장바구니에 담았어요",
     empty:"장바구니가 비어 있어요", shopNow:"상품 보러 가기", tierOn:"묶음 가격",
