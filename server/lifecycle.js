@@ -146,9 +146,12 @@ export const isExpired = (order, now) => order.status === "pending_payment" && t
 const done = (order, actor, type, patch, stock = null, detail = {}) => {
   const from = order.status;
   const to = patch.status || from;
+  const next = { ...patch, ...splitStatus(to, currentPaymentStatus(order)), updatedAt: patch.updatedAt ?? null };
+  // An order that carries a legacyReview keeps it in step with its new status, unless the move already set it.
+  if (order.legacyReview != null && !("legacyReview" in patch)) next.legacyReview = legacyReviewOf({ ...order, ...patch });
   return {
     ok: true,
-    patch: { ...patch, ...splitStatus(to, currentPaymentStatus(order)), updatedAt: patch.updatedAt ?? null },
+    patch: next,
     writes: stock ? stock.writes : {},
     events: [eventOf(patch.updatedAt, actor, type, from, to, detail)],
     stockLog: stock ? stockLogOf(stock.deltas, patch.updatedAt, type, actor) : [],
@@ -176,7 +179,7 @@ export const planCustomer = (order, action, payload, products, now) => {
       if (held(order) === "unknown") return fail("needs_review");
       if (held(order) === "no" || isExpired(order, now)) return fail("not_editable");
       const lines = Array.isArray(p.lines) ? p.lines.filter(l => l && typeof l === "object").map(l => ({ id: l.id, qty: l.qty, ...(l.variant ? { variant: l.variant } : {}) })) : [];
-      const t = computeTotals({ products, lines, prevLines: order.items || [], promo: order.promo || null, deliveryMethod: order.deliveryMethod, zip: order.customer?.zip || "", lang: order.lang || "ko" });
+      const t = computeTotals({ products, lines, prevLines: order.items || [], promo: order.promo || null, deliveryMethod: order.deliveryMethod ?? "delivery", zip: order.customer?.zip || "", lang: order.lang || "ko" });
       if (!t.ok) return t;
       if (!t.shipKnown) return bad("zip");
       if (typeof p.expectedTotal === "number" && differs(t.total, p.expectedTotal)) return fail("total_changed", totalsDetail(t));
@@ -207,8 +210,8 @@ const FROM = {
   cancel: ACTIVE,
   revive: ["cancelled"],
   hold: ACTIVE,
-  markHeld: null, // any status, but only while stockDeducted is missing
-  markNotHeld: null,
+  markHeld: ACTIVE, // only while stockDeducted is missing (checked below)
+  markNotHeld: ACTIVE,
   reissueLink: null, // any status
 };
 
@@ -295,7 +298,7 @@ export const publicView = (order, now) => {
     subtotal: order.subtotal ?? null,
     discount: order.discount ?? 0,
     shipping: order.shipping ?? 0,
-    shipRate: order.deliveryMethod === "delivery" ? getShipCost(c.zip) : 0,
+    shipRate: (order.deliveryMethod ?? "delivery") === "delivery" ? getShipCost(c.zip) : 0,
     total: order.total ?? null,
     promo: order.promo ? promoSnapshot(order.promo) : null,
     deliveryMethod: order.deliveryMethod ?? null,

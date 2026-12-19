@@ -463,3 +463,53 @@ test("publicView flags", () => {
   const legacyCode = publicView({ ...noStockFlag({}), code: undefined, orderNum: "NM-ABC-1234" }, now);
   assert.equal(legacyCode.code, null); assert.equal(legacyCode.orderNum, "NM-ABC-1234");
 });
+
+// ---------- legacyReview follows the status ----------
+
+test("a move that changes the status refreshes legacyReview", () => {
+  const owed = s => order({ status: s, stockDeducted: false, legacyReview: "owed" });
+  assert.equal(planAdmin(owed("confirmed"), "cancel", {}, products(), now).patch.legacyReview, null);
+  assert.equal(planAdmin(owed("payment_submitted"), "revert", {}, products(), now).patch.legacyReview, "unpaid");
+  assert.equal(planAdmin(owed("payment_submitted"), "notFound", {}, products(), now).patch.legacyReview, "unpaid");
+  assert.equal(planAdmin(owed("confirmed"), "prepare", {}, products(), now).patch.legacyReview, "owed");
+  assert.equal(planAdmin(owed("confirmed"), "ship", {}, products(), now).patch.legacyReview, null);
+  assert.equal(planAdmin(owed("preparing"), "ship", {}, products(), now).patch.legacyReview, null);
+  assert.equal(planAdmin(owed("shipped"), "deliver", {}, products(), now).patch.legacyReview, null);
+  assert.equal(planAdmin(owed("confirmed"), "deliver", {}, products(), now).patch.legacyReview, null);
+  const unknown = noStockFlag({ status: "confirmed", legacyReview: "unknown" });
+  assert.equal(planAdmin(unknown, "prepare", {}, products(), now).patch.legacyReview, "unknown");
+  assert.equal(planAdmin(noStockFlag({ status: "preparing", legacyReview: "unknown" }), "ship", {}, products(), now).patch.legacyReview, null);
+  assert.equal(planAdmin(owed("preparing"), "revert", {}, products(), now).patch.legacyReview, "owed");
+  // customer cancel of an order owed stock
+  assert.equal(planCustomer(order({ stockDeducted: false, legacyReview: "unpaid" }), "cancel", {}, products(), now).patch.legacyReview, null);
+});
+
+test("a move leaves legacyReview out when the order has none, and keeps a value the move already set", () => {
+  assert.equal("legacyReview" in planAdmin(order({ status: "confirmed" }), "prepare", {}, products(), now).patch, false);
+  assert.equal("legacyReview" in planAdmin(order({ status: "confirmed" }), "cancel", {}, products(), now).patch, false);
+  assert.equal(planAdmin(order({ stockDeducted: false, legacyReview: "unpaid" }), "confirm", {}, products(), now).patch.legacyReview, null);
+  const mn = planAdmin(noStockFlag({ status: "confirmed", legacyReview: "unknown" }), "markNotHeld", {}, products(), now);
+  assert.equal(mn.patch.legacyReview, "owed");
+});
+
+// ---------- markHeld / markNotHeld only on active orders ----------
+
+test("markHeld and markNotHeld are refused outside the active statuses", () => {
+  for (const s of ["shipped", "delivered", "cancelled"]) for (const a of ["markHeld", "markNotHeld"]) {
+    assert.deepEqual(planAdmin(noStockFlag({ status: s }), a, {}, products(), now), { ok: false, code: "bad_transition" }, `${a} from ${s}`);
+  }
+  for (const s of ["pending_payment", "payment_submitted", "confirmed", "preparing"]) for (const a of ["markHeld", "markNotHeld"]) {
+    assert.equal(planAdmin(noStockFlag({ status: s }), a, {}, products(), now).ok, true, `${a} from ${s}`);
+  }
+});
+
+// ---------- old orders without deliveryMethod ----------
+
+test("an old order without deliveryMethod is treated as a delivery order", () => {
+  const old = order({ shipping: 0, total: 40 }); delete old.deliveryMethod;
+  const r = planCustomer(old, "edit", { lines: [{ id: "puff", qty: 1 }] }, products(), now);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.patch.shipping, 9); assert.equal(r.patch.total, 29);
+  const v = publicView(old, now);
+  assert.equal(v.shipRate, 9); assert.equal(v.deliveryMethod, null);
+});
