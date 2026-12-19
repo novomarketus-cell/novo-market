@@ -14,6 +14,13 @@ let env, anon, user, admin;
 const bytes = () => new Uint8Array([1, 2, 3]);
 const fs = (ctx) => ctx.firestore();
 const st = (ctx) => ctx.storage();
+const V3 = [
+  { label: "A", price: 9, stock: 3 },
+  { label: "B", price: 9, stock: 4 },
+  { label: "C", price: 9, stock: 5 },
+];
+const variantsN = (n) => Array.from({ length: n }, (_, i) => ({ label: `V${i}`, price: 9, stock: 10 }));
+const withStock = (arr, i, stock) => arr.map((v, j) => (j === i ? { ...v, stock } : v));
 const asAnon = () => fs(anon);
 const asUser = () => fs(user);
 const asAdmin = () => fs(admin);
@@ -42,6 +49,11 @@ async function seed() {
     await setDoc(doc(db, "products/p1"), {
       nameKo: "국수", price: 9, stock: 5, variants: [{ label: "A", price: 9, stock: 3 }],
     });
+    await setDoc(doc(db, "products/p3"), { nameKo: "변형", price: 9, stock: 5, variants: V3.map((v) => ({ ...v })) });
+    await setDoc(doc(db, "products/p4"), { nameKo: "단품", price: 9, stock: 5 });
+    await setDoc(doc(db, "products/p5"), { nameKo: "무재고변형", price: 9, variants: [{ label: "A", price: 9 }, { label: "B", price: 9, stock: 1 }] });
+    await setDoc(doc(db, "products/p20"), { nameKo: "스무개", price: 9, variants: variantsN(20) });
+    await setDoc(doc(db, "products/p21"), { nameKo: "스물하나", price: 9, variants: variantsN(21) });
     await setDoc(doc(db, "promos/SAVE10"), { code: "SAVE10", percent: 10 });
     await setDoc(doc(db, "categories/noodle"), { name: "noodle" });
     await setDoc(doc(db, "orders/o1"), { status: "pending_payment" });
@@ -149,4 +161,51 @@ t("storage: nothing outside products/", async () => {
   await assertFails(
     uploadBytes(ref(st(admin), "other/x.jpg"), bytes(), { contentType: "image/jpeg" }),
   );
+});
+
+// Variant products: a non-admin may change stock values only.
+const variantAllowed = {
+  "changes one variant's stock (whole array re-sent)": (db) =>
+    updateDoc(doc(db, "products/p3"), { variants: withStock(V3, 1, V3[1].stock - 1) }),
+  "changes two variants' stock in one write": (db) =>
+    updateDoc(doc(db, "products/p3"), { variants: withStock(withStock(V3, 0, 2), 2, 4) }),
+  "gives a variant without stock a stock": (db) =>
+    updateDoc(doc(db, "products/p5"), { variants: [{ label: "A", price: 9, stock: 7 }, { label: "B", price: 9, stock: 1 }] }),
+  "changes stock at index 19 of 20 variants": (db) =>
+    updateDoc(doc(db, "products/p20"), { variants: withStock(variantsN(20), 19, 9) }),
+};
+const variantRefused = {
+  "changes a variant's price": (db) =>
+    updateDoc(doc(db, "products/p3"), { variants: V3.map((v, i) => (i === 0 ? { ...v, price: 1 } : v)) }),
+  "changes a variant's label": (db) =>
+    updateDoc(doc(db, "products/p3"), { variants: V3.map((v, i) => (i === 0 ? { ...v, label: "Z" } : v)) }),
+  "adds a field to a variant": (db) =>
+    updateDoc(doc(db, "products/p3"), { variants: V3.map((v, i) => (i === 0 ? { ...v, salePrice: 1 } : v)) }),
+  "adds a variant": (db) =>
+    updateDoc(doc(db, "products/p3"), { variants: [...V3, { label: "D", price: 9, stock: 1 }] }),
+  "removes a variant": (db) => updateDoc(doc(db, "products/p3"), { variants: [] }),
+  "swaps two variants": (db) =>
+    updateDoc(doc(db, "products/p3"), { variants: [V3[1], V3[0], V3[2]] }),
+  "adds variants to a product that has none": (db) =>
+    updateDoc(doc(db, "products/p4"), { variants: [{ label: "A", price: 9, stock: 1 }] }),
+  "changes variant stock together with the product price": (db) =>
+    updateDoc(doc(db, "products/p3"), { price: 1, variants: withStock(V3, 0, 2) }),
+  "changes stock when there are 21 variants": (db) =>
+    updateDoc(doc(db, "products/p21"), { variants: withStock(variantsN(21), 0, 9) }),
+};
+for (const [name, call] of Object.entries(variantAllowed)) {
+  t(`anon ${name}`, () => assertSucceeds(call(asAnon())));
+  t(`signed-in non-admin ${name}`, () => assertSucceeds(call(asUser())));
+}
+for (const [name, call] of Object.entries(variantRefused)) {
+  t(`anon ${name} (refused)`, () => assertFails(call(asAnon())));
+  t(`signed-in non-admin ${name} (refused)`, () => assertFails(call(asUser())));
+}
+
+t("admin changes a variant's price and adds a variant", async () => {
+  const db = asAdmin();
+  await assertSucceeds(
+    updateDoc(doc(db, "products/p3"), { variants: V3.map((v, i) => (i === 0 ? { ...v, price: 1 } : v)) }),
+  );
+  await assertSucceeds(updateDoc(doc(db, "products/p3"), { variants: [...V3, { label: "D", price: 9, stock: 1 }] }));
 });
