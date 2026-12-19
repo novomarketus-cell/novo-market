@@ -1,5 +1,7 @@
 // Local-only dev run: seeds the Firebase emulators, then starts Vite wired to them.
 // Started by `npm run dev:emu` (inside `firebase emulators:exec`). Never touches production.
+// Vite also answers /api/order and /api/admin on the same port (vite.config.js), using the emulators
+// through the FIRESTORE_EMULATOR_HOST / FIREBASE_AUTH_EMULATOR_HOST set below.
 import { spawn } from "node:child_process";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -32,7 +34,9 @@ await db.doc("products/p2").set({
   price: 10, stock: 9, image: "🥕", sale: false, salePrice: 0, active: true,
   media: [], tiered: [], mixMatch: false, minQty: 0, descKo: "", descEn: "", tags: [], variants: [],
 });
-console.log(`Seeded ${ADMIN_EMAIL} (admin), ${USER_EMAIL} (no claim), 2 products, 1 category.`);
+await db.doc("promos/TEST10").set({ code: "TEST10", type: "percent", value: 10, minOrder: 0, active: true });
+console.log(`Seeded ${ADMIN_EMAIL} (admin), ${USER_EMAIL} (no claim), 2 products, 1 category, promo TEST10.`);
+console.log("Order API on the same port: POST http://localhost:5174/api/order and /api/admin (JSON only).");
 
 // 5174, not 5173: the normal dev server may be running on 5173.
 const vite = spawn("node_modules/.bin/vite", ["--port", "5174", "--strictPort"], {
