@@ -9,8 +9,9 @@ export const LANG_KEY = "novo.lang";
 export const CART_MAX_AGE = 30 * 24 * 60 * 60 * 1000; // a cart left for a month is dropped, so prices and stock can't be badly stale
 const MAX_LINES = 100;
 const MAX_QTY = 999;
-// Sensitive on purpose left out: gate code, payment ids, and anything about the order itself.
-export const INFO_FIELDS = ["name", "phone", "addr", "city", "state", "zip"];
+// Left out on purpose: gate code, email, and anything about the order itself (there is no payment id any more).
+// The Instagram handle is public by nature, so it is remembered; the email is not (a shared phone would show it).
+export const INFO_FIELDS = ["name", "phone", "addr", "city", "state", "zip", "ig"];
 
 /* ─── Storage access: every call is safe when localStorage is blocked, full or missing ─── */
 export const getStore = () => {
