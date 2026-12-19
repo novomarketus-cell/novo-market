@@ -1,0 +1,50 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { makeRequestId, keepRequestId, isEmail, createPayload, failKind } from "../src/orderForm.js";
+
+const OK_ID = /^[A-Za-z0-9-]{16,64}$/;
+const info = { name: "JANE KIM", phone: "(714) 555-0100", email: " Jane@Example.com ", ig: "jane.kim", addr: "1 MAIN ST", city: "IRVINE", state: "CA", zip: "92618", gateCode: "#1", payId: "@x" };
+const lines = [{ id: "p1", qty: 2 }, { id: "p2", variant: "Apple", qty: 1 }];
+const base = { lines, info, deliveryMethod: "delivery", coupon: null, lang: "en", expectedTotal: 25.5 };
+
+test("makeRequestId always fits the server's 16-64 letters, digits and dashes", () => {
+  assert.match(makeRequestId(), OK_ID);
+  assert.match(makeRequestId({ randomUUID: () => "123e4567-e89b-12d3-a456-426614174000" }), OK_ID);
+  assert.match(makeRequestId({ getRandomValues: a => { a.fill(171); return a; } }), OK_ID); // no randomUUID: an insecure page
+  assert.match(makeRequestId(null), OK_ID); // no crypto at all
+  assert.notEqual(makeRequestId(null), makeRequestId(null));
+});
+
+test("keepRequestId keeps the id for the same order and makes a new one when the order changes", () => {
+  let n = 0; const make = () => `id-${++n}`.padEnd(20, "0");
+  const a = keepRequestId(null, createPayload(base), make);
+  assert.equal(keepRequestId(a, createPayload(base), make).id, a.id); // pressed again after a network failure
+  assert.equal(keepRequestId(a, createPayload({ ...base, expectedTotal: 30 }), make).id, a.id); // a new total alone is the same order
+  assert.notEqual(keepRequestId(a, createPayload({ ...base, lines: [{ id: "p1", qty: 3 }] }), make).id, a.id);
+  assert.notEqual(keepRequestId(a, createPayload({ ...base, info: { ...info, city: "TUSTIN" } }), make).id, a.id);
+  assert.notEqual(keepRequestId(a, createPayload({ ...base, coupon: { code: "TEST10" } }), make).id, a.id);
+});
+
+test("isEmail matches the server's rule", () => {
+  for (const ok of ["a@b.co", " Jane@Example.com ", "a.b+c@d.e.f"]) assert.equal(isEmail(ok), true, ok);
+  for (const bad of ["", "a@b", "a b@c.d", "@b.c", "a@.c", "a@b.", `${"x".repeat(116)}@b.co`, null, undefined, 5]) assert.equal(isEmail(bad), false, String(bad));
+});
+
+test("createPayload sends only what the server takes: trimmed email, the coupon's code, no payment id", () => {
+  const p = createPayload(base);
+  assert.deepEqual(p, { name: "JANE KIM", phone: "(714) 555-0100", email: "Jane@Example.com", igHandle: "jane.kim", deliveryMethod: "delivery", address: "1 MAIN ST", city: "IRVINE", state: "CA", zip: "92618", gateCode: "#1", lang: "en", promoCode: "", expectedTotal: 25.5, lines });
+  assert.equal(createPayload({ ...base, coupon: { code: "TEST10", type: "percent", value: 10, minOrder: 0 } }).promoCode, "TEST10");
+  assert.ok(!("payId" in p) && !("requestId" in p));
+  assert.equal(createPayload({ ...base, requestId: "abc" }).requestId, "abc");
+});
+
+test("failKind names what to tell the customer", () => {
+  const e = (code, status = 409, detail) => ({ code, status, detail });
+  for (const c of ["out_of_stock", "total_changed", "too_many_open", "rate_limited", "bad_promo", "promo_min_order", "unknown_product", "network", "not_configured"]) assert.equal(failKind(e(c)), c);
+  assert.equal(failKind(e("unknown_variant")), "unknown_product");
+  assert.equal(failKind(e("bad_input", 400, { field: "email" })), "bad_email");
+  assert.equal(failKind(e("bad_input", 400, { field: "zip" })), "bad_input");
+  assert.equal(failKind(e("min_qty")), "min_qty");
+  for (const c of ["server", "busy", "needs_review", "weird"]) assert.equal(failKind(e(c)), "generic");
+  assert.equal(failKind(null), "generic");
+});
