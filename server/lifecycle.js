@@ -18,8 +18,41 @@ const str = v => (typeof v === "string" ? v.trim() : "");
 const bad = field => ({ ok: false, code: "bad_input", detail: { field } });
 const fail = (code, detail) => (detail === undefined ? { ok: false, code } : { ok: false, code, detail });
 const held = o => (o.stockDeducted === true ? "yes" : o.stockDeducted === false ? "no" : "unknown");
-const itemLines = items => (items || []).map(it => ({ id: it.id, qty: it.qty, name: it.name, ...(it.variant ? { variant: it.variant } : {}) }));
-const toMs = t => (t == null ? null : typeof t === "number" ? t : t instanceof Date ? t.getTime() : typeof t.toMillis === "function" ? t.toMillis() : Number(t));
+// Order items as stock lines. Anything that is not a readable line is passed on as it is, so planStock can name it.
+const itemLines = items => (items == null ? [] : !Array.isArray(items) ? [null]
+  : items.map(it => (it && typeof it === "object" ? { id: it.id, qty: it.qty, name: it.name, ...(it.variant ? { variant: it.variant } : {}) } : it)));
+// Epoch ms from a number, Date, Firestore Timestamp, date string or digit string; null when empty, NaN when unreadable.
+const toMs = t => {
+  if (t == null || t === "") return null;
+  if (typeof t === "number") return t;
+  if (t instanceof Date) return t.getTime();
+  if (typeof t === "string") return /^\d+$/.test(t) ? Number(t) : Date.parse(t);
+  if (typeof t.toMillis === "function") return t.toMillis();
+  return NaN;
+};
+const MAX_LINES = 100;
+// A planStock refusal as the caller reports it: a line it cannot read needs a person, a short product is out_of_stock.
+const stockFail = s => (s.issues.some(i => i.reason === "bad_qty") ? fail("needs_review") : fail("out_of_stock", { issues: s.issues }));
+
+// Adds up lines for the same product and flavor into one (at the first one's place). Over 999 is bad_qty.
+// A line whose qty is not an integer is left alone for computeTotals to name.
+const mergeLines = lines => {
+  const out = [];
+  const at = new Map();
+  for (const l of lines) {
+    const key = JSON.stringify([l.id, l.variant || null]);
+    const prev = at.get(key);
+    if (prev && Number.isInteger(l.qty)) {
+      if (prev.qty + l.qty > 999) return fail("bad_qty", { id: l.id });
+      prev.qty += l.qty;
+    } else {
+      const line = { ...l };
+      out.push(line);
+      if (!prev && Number.isInteger(l.qty)) at.set(key, line);
+    }
+  }
+  return { ok: true, lines: out };
+};
 
 // ---------- derived fields ----------
 
@@ -91,8 +124,10 @@ export const cleanInput = raw => {
   if (!/^[A-Za-z0-9-]{16,64}$/.test(requestId)) return bad("requestId");
   const expectedTotal = r.expectedTotal;
   if (typeof expectedTotal !== "number" || !Number.isFinite(expectedTotal)) return bad("expectedTotal");
-  if (!Array.isArray(r.lines) || r.lines.length > 100 || r.lines.some(l => !l || typeof l !== "object" || typeof l.id !== "string")) return bad("lines");
-  const lines = r.lines.map(l => ({ id: l.id, qty: l.qty, ...(typeof l.variant === "string" && l.variant ? { variant: l.variant } : {}) }));
+  if (!Array.isArray(r.lines) || r.lines.length > MAX_LINES || r.lines.some(l => !l || typeof l !== "object" || typeof l.id !== "string")) return bad("lines");
+  const merged = mergeLines(r.lines.map(l => ({ id: l.id, qty: l.qty, ...(typeof l.variant === "string" && l.variant ? { variant: l.variant } : {}) })));
+  if (!merged.ok) return merged;
+  const lines = merged.lines;
 
   return { ok: true, input: { name, phone, email, igHandle, deliveryMethod, address, city, state, zip, gateCode, lang, promoCode, requestId, expectedTotal, lines } };
 };
@@ -108,7 +143,7 @@ export const planCreate = ({ input, products, promo, code, token, now, openUnpai
   let usePromo = null;
   if (input.promoCode) {
     const expires = promo ? toMs(promo.expiresAt) : null;
-    if (!promo || promo.active === false || (expires != null && now > expires)) return fail("bad_promo");
+    if (!promo || promo.active !== true || (expires != null && !(now <= expires))) return fail("bad_promo"); // an unreadable expiry is refused too
     usePromo = promo;
   }
   const t = computeTotals({ products, lines: input.lines, promo: usePromo, deliveryMethod: input.deliveryMethod, zip: input.zip, lang: input.lang });
@@ -116,7 +151,7 @@ export const planCreate = ({ input, products, promo, code, token, now, openUnpai
   if (!t.shipKnown) return bad("zip");
   if (differs(t.total, input.expectedTotal)) return fail("total_changed", totalsDetail(t));
   const s = planStock(products, itemLines(t.items));
-  if (!s.ok) return fail("out_of_stock", { issues: s.issues });
+  if (!s.ok) return stockFail(s);
 
   const status = "pending_payment";
   const order = {
@@ -178,13 +213,16 @@ export const planCustomer = (order, action, payload, products, now) => {
       if (order.status !== "pending_payment") return fail("not_editable");
       if (held(order) === "unknown") return fail("needs_review");
       if (held(order) === "no" || isExpired(order, now)) return fail("not_editable");
-      const lines = Array.isArray(p.lines) ? p.lines.filter(l => l && typeof l === "object").map(l => ({ id: l.id, qty: l.qty, ...(l.variant ? { variant: l.variant } : {}) })) : [];
+      if (Array.isArray(p.lines) && p.lines.length > MAX_LINES) return bad("lines");
+      const merged = mergeLines(Array.isArray(p.lines) ? p.lines.filter(l => l && typeof l === "object").map(l => ({ id: l.id, qty: l.qty, ...(l.variant ? { variant: l.variant } : {}) })) : []);
+      if (!merged.ok) return merged;
+      const lines = merged.lines;
       const t = computeTotals({ products, lines, prevLines: order.items || [], promo: order.promo || null, deliveryMethod: order.deliveryMethod ?? "delivery", zip: order.customer?.zip || "", lang: order.lang || "ko" });
       if (!t.ok) return t;
       if (!t.shipKnown) return bad("zip");
       if (typeof p.expectedTotal === "number" && differs(t.total, p.expectedTotal)) return fail("total_changed", totalsDetail(t));
       const s = planStock(products, itemLines(t.items), itemLines(order.items));
-      if (!s.ok) return fail("out_of_stock", { issues: s.issues });
+      if (!s.ok) return stockFail(s);
       return done(order, "customer", "edit", { ...stamp, items: t.items, ...totalsDetail(t) }, s, { total: t.total, prevTotal: order.total });
     }
     case "cancel": {
@@ -227,7 +265,7 @@ export const planAdmin = (order, action, payload, products, now) => {
       if (h === "unknown") return fail("needs_review");
       if (h === "yes") return done(order, "admin", "confirm", { ...stamp, status: "confirmed" }, null, { stockTaken: false });
       const s = takeItems(order, products);
-      if (!s.ok) return fail("out_of_stock", { issues: s.issues });
+      if (!s.ok) return stockFail(s);
       return done(order, "admin", "confirm", { ...stamp, status: "confirmed", stockDeducted: true, legacyReview: null }, s, { stockTaken: true });
     }
     case "notFound":
@@ -253,14 +291,14 @@ export const planAdmin = (order, action, payload, products, now) => {
       // A cancelled order still marked as holding stock is not trusted: the old cancel may have given it back already.
       if (h !== "no") return fail("needs_review");
       const s = takeItems(order, products);
-      if (!s.ok) return fail("out_of_stock", { issues: s.issues });
+      if (!s.ok) return stockFail(s);
       return done(order, "admin", "revive", { ...stamp, status: "confirmed", stockDeducted: true, cancelledBy: null, cancelledAt: null }, s, { stockTaken: true });
     }
     case "hold": {
       if (h === "unknown") return fail("needs_review");
       if (h === "yes") return fail("bad_transition");
       const s = takeItems(order, products);
-      if (!s.ok) return fail("out_of_stock", { issues: s.issues });
+      if (!s.ok) return stockFail(s);
       const patch = { ...stamp, stockDeducted: true, legacyReview: null, ...(order.status === "pending_payment" ? { payDeadline: now + PAY_WINDOW_MS } : {}) };
       return done(order, "admin", "hold", patch, s, { stockTaken: true });
     }

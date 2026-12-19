@@ -5,7 +5,7 @@ import { computeTotals, promoSnapshot } from "../src/totals.js";
 const noodle = { nameKo: "아이국수", nameEn: "Kids Noodle", price: 9, minQty: 2, mixMatch: true,
   tiered: [{ qty: 3, price: 8 }, { qty: 5, price: 7.6 }, { qty: 6, price: 7.5 }],
   variants: [{ label: "A", price: 9, stock: 5 }, { label: "B", price: 9, stock: 5 }] };
-const puff = { nameKo: "퍼프", nameEn: "Puff", price: 20, stock: 10 };
+const puff = { nameKo: "퍼프", nameEn: "Puff", price: 20, stock: 10, variants: [] };
 const opt = { nameKo: "옵션", nameEn: "Opt", price: 10, variants: [{ label: "P", price: 10, stock: 5 }, { label: "U", price: "", stock: 5 }] };
 const free = { nameKo: "문의", nameEn: "Ask", price: 0, stock: 5 };
 const products = { noodle, puff, opt, free, off: { ...puff, active: false } };
@@ -112,4 +112,26 @@ test("promoSnapshot keeps code, type, value and minOrder only", () => {
   assert.deepEqual(promoSnapshot({ code: "TEN", type: "percent", value: 10, minOrder: 50, active: true, uses: 3 }), { code: "TEN", type: "percent", value: 10, minOrder: 50 });
   assert.deepEqual(promoSnapshot({ code: "F", type: "fixed", value: "5" }), { code: "F", type: "fixed", value: 5, minOrder: 0 });
   assert.equal(promoSnapshot(null), null);
+});
+
+test("free shipping starts at exactly $150.00 after the discount", () => {
+  const fixed = value => ({ code: "F", type: "fixed", value, minOrder: 0 });
+  const at = run({ lines: [{ id: "puff", qty: 8 }], promo: fixed(10) });   // 160 - 10 = 150.00
+  assert.equal(at.shipping, 0); assert.equal(at.total, 150);
+  const under = run({ lines: [{ id: "puff", qty: 8 }], promo: fixed(10.01) }); // 149.99
+  assert.equal(under.shipping, 9); assert.equal(under.total, 158.99);
+});
+
+test("a percent coupon rounds a half cent up, in whole cents", () => {
+  const cheap = { nameKo: "c", price: 9.95, stock: 9, variants: [] };
+  const r = computeTotals({ products: { cheap }, lines: [{ id: "cheap", qty: 1 }], promo: pct(10), deliveryMethod: "buena_park" });
+  assert.equal(r.subtotal, 9.95); assert.equal(r.discount, 1); assert.equal(r.total, 8.95);
+});
+
+test("products without options keep working when variants is an empty array", () => {
+  assert.deepEqual(puff.variants, []);
+  const r = run({ lines: [{ id: "puff", qty: 2 }] });
+  assert.equal(r.ok, true); assert.equal(r.subtotal, 40);
+  assert.deepEqual(r.items[0], { id: "puff", name: "퍼프", price: 20, qty: 2 });
+  assert.equal(run({ lines: [{ id: "puff", variant: "A", qty: 1 }] }).code, "unknown_variant");
 });

@@ -9,8 +9,12 @@
 // - A net take from a missing product or flavor, or of more than is there, is an issue
 //   { id, variant, name, available, wanted }; any issue means ok: false and nothing is written.
 // - A net give to a missing product or flavor is skipped.
+// - A line to take that is not an object, or whose qty is not an integer of 1 or more, is an issue
+//   { id, variant, reason: "bad_qty", wanted } and nothing is written. A line to give back that is that
+//   malformed is skipped.
 
 const num = x => Number(x) || 0;
+const isLine = it => !!it && typeof it === "object" && Number.isInteger(it.qty) && it.qty >= 1;
 
 export const planStock = (productsById, take, give = []) => {
   const net = new Map();
@@ -22,8 +26,12 @@ export const planStock = (productsById, take, give = []) => {
     if (e.name === undefined && item.name !== undefined) e.name = item.name;
     e.delta += sign * num(item.qty);
   };
+  const badTake = take.filter(it => !isLine(it)).map(it => ({
+    id: it?.id, variant: (it && typeof it === "object" && it.variant) || null, reason: "bad_qty", wanted: it?.qty,
+  }));
+  if (badTake.length) return { ok: false, issues: badTake };
   for (const it of take) add(it, -1);
-  for (const it of give) add(it, +1);
+  for (const it of give) if (isLine(it)) add(it, +1);
 
   const issues = [];
   const deltas = [];

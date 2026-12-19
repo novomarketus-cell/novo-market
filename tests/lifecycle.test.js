@@ -13,7 +13,7 @@ const products = () => ({
   noodle: { nameKo: "아이국수", nameEn: "Kids Noodle", price: 9, minQty: 2, mixMatch: true,
     tiered: [{ qty: 3, price: 8 }, { qty: 5, price: 7.6 }, { qty: 6, price: 7.5 }],
     variants: [{ label: "A", price: 9, stock: 5 }, { label: "B", price: 9, stock: 5 }] },
-  puff: { nameKo: "퍼프", nameEn: "Puff", price: 20, stock: 10 },
+  puff: { nameKo: "퍼프", nameEn: "Puff", price: 20, stock: 10, variants: [] },
 });
 const raw = over => ({
   name: " test buyer ", phone: "(714) 555-0100", email: " Buyer@Example.TEST ", igHandle: "@buyer_ig",
@@ -512,4 +512,110 @@ test("an old order without deliveryMethod is treated as a delivery order", () =>
   assert.equal(r.patch.shipping, 9); assert.equal(r.patch.total, 29);
   const v = publicView(old, now);
   assert.equal(v.shipRate, 9); assert.equal(v.deliveryMethod, null);
+});
+
+// ---------- coupon: active and expiry ----------
+
+test("a coupon must be active and unexpired, however its expiry is written", () => {
+  const promo = extra => ({ code: "TEN", type: "percent", value: 10, minOrder: 0, active: true, ...extra });
+  const code = (p, over = { promoCode: "ten", lines: [{ id: "puff", qty: 5 }], expectedTotal: 99 }) => create(over, { promo: p });
+  assert.equal(code(promo()).ok, true);
+  assert.equal(code(promo({ active: undefined })).code, "bad_promo");
+  assert.equal(code(promo({ active: false })).code, "bad_promo");
+  assert.equal(code(promo({ active: "yes" })).code, "bad_promo");
+  assert.equal(code(promo({ expiresAt: "2020-01-01" })).code, "bad_promo");
+  assert.equal(code(promo({ expiresAt: "2999-01-01" })).ok, true);
+  assert.equal(code(promo({ expiresAt: new Date(now - 1).toISOString() })).code, "bad_promo");
+  assert.equal(code(promo({ expiresAt: new Date(now + DAY).toISOString() })).ok, true);
+  assert.equal(code(promo({ expiresAt: new Date(now - 1) })).code, "bad_promo");
+  assert.equal(code(promo({ expiresAt: { toMillis: () => now - 1 } })).code, "bad_promo");
+  assert.equal(code(promo({ expiresAt: { toMillis: () => now + DAY } })).ok, true);
+  assert.equal(code(promo({ expiresAt: now + DAY })).ok, true);
+  assert.equal(code(promo({ expiresAt: "not a date" })).code, "bad_promo");
+  assert.equal(code(promo({ expiresAt: {} })).code, "bad_promo");
+  assert.equal(code(promo({ expiresAt: NaN })).code, "bad_promo");
+  // no expiry: absent, null or empty (the customer page treats all three as no expiry)
+  for (const none of [undefined, null, ""]) assert.equal(code(promo({ expiresAt: none })).ok, true, String(none));
+});
+
+// ---------- edit and create: line count and duplicate lines ----------
+
+test("edit refuses more than 100 lines and creates no partial result", () => {
+  const many = n => Array.from({ length: n }, () => ({ id: "puff", qty: 1 }));
+  assert.deepEqual(planCustomer(order(), "edit", { lines: many(101) }, products(), now), { ok: false, code: "bad_input", detail: { field: "lines" } });
+  assert.notEqual(planCustomer(order(), "edit", { lines: many(100) }, products(), now).code, "bad_input");
+  assert.equal(cleanInput(raw({ lines: many(101) })).detail.field, "lines");
+});
+
+test("edit adds up lines for the same product and flavor", () => {
+  const r = planCustomer(order(), "edit", { lines: [{ id: "puff", qty: 1 }, { id: "puff", qty: 2 }], expectedTotal: 69 }, products(), now);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.patch.items, [{ id: "puff", name: "퍼프", price: 20, qty: 3 }]);
+  assert.equal(r.patch.subtotal, 60); assert.equal(r.patch.total, 69);
+  assert.deepEqual(r.writes, { puff: { stock: 9 } });
+  assert.deepEqual(r.stockLog.map(x => [x.productId, x.delta]), [["puff", -1]]);
+});
+
+test("edit does not stock the same flavor twice, and a merged total over 999 is refused", () => {
+  const prods = products(); prods.puff.stock = 5;
+  const r = planCustomer(order(), "edit", { lines: [{ id: "puff", qty: 4 }, { id: "puff", qty: 4 }] }, prods, now);
+  assert.equal(r.code, "out_of_stock");
+  assert.deepEqual(r.detail.issues.map(i => [i.available, i.wanted]), [[5, 6]]); // 8 wanted, the held 2 given back: net 6 against the 5 in stock
+  assert.deepEqual(planCustomer(order(), "edit", { lines: [{ id: "puff", qty: 600 }, { id: "puff", qty: 400 }] }, products(), now), { ok: false, code: "bad_qty", detail: { id: "puff" } });
+  assert.equal(planCustomer(order(), "edit", { lines: [{ id: "puff", qty: 500 }, { id: "puff", qty: 499 }] }, products(), now).code, "out_of_stock");
+});
+
+test("different flavors of a mix-and-match product are not merged; the same flavor is", () => {
+  const lines = [{ id: "noodle", variant: "A", qty: 1 }, { id: "noodle", variant: "B", qty: 1 }, { id: "noodle", variant: "A", qty: 1 }];
+  const e = planCustomer(order(), "edit", { lines }, products(), now);
+  assert.equal(e.ok, true, JSON.stringify(e));
+  assert.deepEqual(e.patch.items.map(i => [i.variant, i.qty, i.price]), [["A", 2, 8], ["B", 1, 8]]);
+  const c = cleanInput(raw({ lines }));
+  assert.deepEqual(c.input.lines, [{ id: "noodle", variant: "A", qty: 2 }, { id: "noodle", variant: "B", qty: 1 }]);
+});
+
+test("cleanInput adds up repeated lines and refuses a merged quantity over 999", () => {
+  assert.deepEqual(input({ lines: [{ id: "puff", qty: 1 }, { id: "noodle", variant: "A", qty: 2 }, { id: "puff", qty: 2 }] }).lines,
+    [{ id: "puff", qty: 3 }, { id: "noodle", variant: "A", qty: 2 }]);
+  assert.deepEqual(cleanInput(raw({ lines: [{ id: "puff", qty: 600 }, { id: "puff", qty: 400 }] })), { ok: false, code: "bad_qty", detail: { id: "puff" } });
+  // a bad quantity is left for computeTotals to name; it is not merged away
+  const odd = input({ lines: [{ id: "puff", qty: 1.5 }, { id: "puff", qty: 1 }] });
+  assert.equal(odd.lines.length, 2);
+  const created = create({ lines: [{ id: "puff", qty: 1 }, { id: "puff", qty: 1 }], expectedTotal: 49 });
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.deepEqual(created.writes, { puff: { stock: 8 } });
+});
+
+// ---------- an old order with an odd items list needs a person ----------
+
+test("confirm, hold and revive on an order with unreadable items fail with needs_review and write nothing", () => {
+  const oddItems = [[{ id: "puff", qty: -5 }], [{ id: "puff", qty: "x" }], [{ id: "puff", qty: 0.5 }], [null], [{ id: "puff" }], "puff"];
+  for (const items of oddItems) {
+    for (const [action, over] of [["confirm", { stockDeducted: false }], ["hold", { stockDeducted: false }], ["revive", { status: "cancelled", stockDeducted: false }]]) {
+      const r = planAdmin(order({ ...over, items }), action, {}, products(), now);
+      assert.deepEqual(r, { ok: false, code: "needs_review" }, `${action} ${JSON.stringify(items)}`);
+    }
+  }
+});
+
+test("cancel gives back only the readable items of an old order", () => {
+  const r = planAdmin(order({ items: [{ id: "puff", qty: -5 }, null, { id: "puff", qty: 2 }] }), "cancel", {}, products(), now);
+  assert.equal(r.ok, true); assert.deepEqual(r.writes, { puff: { stock: 12 } });
+  assert.equal(planAdmin(order({ items: [null] }), "cancel", {}, products(), now).ok, true);
+});
+
+test("a real out-of-stock still says out_of_stock", () => {
+  const prods = products(); prods.puff.stock = 1;
+  assert.equal(planAdmin(order({ stockDeducted: false }), "confirm", {}, prods, now).code, "out_of_stock");
+});
+
+// ---------- products shaped like the real data (variants: []) ----------
+
+test("create, edit and cancel work for a product whose variants is an empty array", () => {
+  assert.deepEqual(products().puff.variants, []);
+  const c = create();
+  assert.equal(c.ok, true); assert.deepEqual(c.writes, { puff: { stock: 8 } });
+  assert.deepEqual(c.order.items, [{ id: "puff", name: "퍼프", price: 20, qty: 2 }]);
+  assert.equal(planCustomer(c.order, "edit", { lines: [{ id: "puff", qty: 1 }] }, products(), now).writes.puff.stock, 11);
+  assert.deepEqual(planCustomer(c.order, "cancel", {}, products(), now).writes, { puff: { stock: 12 } });
 });

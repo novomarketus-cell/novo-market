@@ -59,3 +59,11 @@ test("shippingFor: a given rate replaces the ZIP lookup", () => {
   assert.deepEqual(shippingFor("delivery", "", 20, 11), { shipping: 11, shipKnown: true });
   assert.deepEqual(shippingFor("delivery", "", 160, 11), { shipping: 0, shipKnown: true });
 });
+
+test("shippingFor: a negative or non-finite rate is ignored and the ZIP is looked up", () => {
+  for (const bad of [-5, -0.01, NaN, Infinity, -Infinity, "11", undefined]) {
+    assert.deepEqual(shippingFor("delivery", "92618", 20, bad), { shipping: 9, shipKnown: true }, String(bad));
+  }
+  assert.deepEqual(shippingFor("delivery", "92", 20, -5), { shipping: 0, shipKnown: false });
+  assert.deepEqual(shippingFor("delivery", "92618", 20, 0), { shipping: 0, shipKnown: true }, "a zero rate is allowed");
+});

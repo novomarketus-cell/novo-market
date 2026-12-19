@@ -37,12 +37,12 @@ export const getShipCost = (zip) => {
 
 // Shipping for an order after its discount.
 // Pickup and Irvine are free. Delivery is free at FREE_SHIP or more; below that it is `shipRate` when given
-// (the order's regional rate, for edit previews), else the ZIP's rate. A ZIP shorter than 3 characters is
+// (the order's regional rate, for edit previews), else the ZIP's rate. A rate that is negative or not a finite number is ignored. A ZIP shorter than 3 characters is
 // not known yet: shipping 0 and shipKnown false, so the total leaves shipping out (as the v9 cart shows it).
 export const shippingFor = (deliveryMethod, zip, afterDiscount, shipRate = null) => {
   if (deliveryMethod !== "delivery") return { shipping: 0, shipKnown: true };
   if (Math.round(afterDiscount * 100) >= FREE_SHIP * 100) return { shipping: 0, shipKnown: true };
-  if (typeof shipRate === "number" && Number.isFinite(shipRate)) return { shipping: shipRate, shipKnown: true };
+  if (typeof shipRate === "number" && Number.isFinite(shipRate) && shipRate >= 0) return { shipping: shipRate, shipKnown: true };
   if (!zip || String(zip).length < 3) return { shipping: 0, shipKnown: false };
   return { shipping: getShipCost(String(zip)), shipKnown: true };
 };
