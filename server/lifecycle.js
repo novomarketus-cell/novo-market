@@ -1,0 +1,315 @@
+// Order lifecycle planners: input cleaning, create / customer / admin changes, and the customer's view of an order.
+// Pure: every function takes plain objects (times in epoch ms) and returns what to write. The store (next batch)
+// runs them inside one Firestore transaction and fills in ids.
+//
+// stockDeducted has three values: true (the order holds its stock), false (it explicitly does not), and
+// missing (an old order; it may or may not have taken stock). A missing value blocks every move that would
+// take or give back stock (needs_review) until the owner says which it is (markHeld / markNotHeld).
+import { computeTotals, promoSnapshot } from "../src/totals.js";
+import { getShipCost } from "../src/shipping.js";
+import { planStock } from "./stock.js";
+
+export const PAY_WINDOW_MS = 86400000;
+export const MAX_OPEN_UNPAID = 2;
+
+const METHODS = ["delivery", "irvine", "buena_park"];
+const ACTIVE = ["pending_payment", "payment_submitted", "confirmed", "preparing"];
+const str = v => (typeof v === "string" ? v.trim() : "");
+const bad = field => ({ ok: false, code: "bad_input", detail: { field } });
+const fail = (code, detail) => (detail === undefined ? { ok: false, code } : { ok: false, code, detail });
+const held = o => (o.stockDeducted === true ? "yes" : o.stockDeducted === false ? "no" : "unknown");
+const itemLines = items => (items || []).map(it => ({ id: it.id, qty: it.qty, name: it.name, ...(it.variant ? { variant: it.variant } : {}) }));
+const toMs = t => (t == null ? null : typeof t === "number" ? t : t instanceof Date ? t.getTime() : typeof t.toMillis === "function" ? t.toMillis() : Number(t));
+
+// ---------- derived fields ----------
+
+// Payment and fulfillment status, derived from status. A cancel keeps the payment state it had,
+// except that a confirmed payment becomes refund_needed.
+export const splitStatus = (status, prevPaymentStatus) => {
+  switch (status) {
+    case "pending_payment": return { paymentStatus: "unpaid", fulfillmentStatus: "none" };
+    case "payment_submitted": return { paymentStatus: "submitted", fulfillmentStatus: "none" };
+    case "confirmed": return { paymentStatus: "confirmed", fulfillmentStatus: "none" };
+    case "preparing": return { paymentStatus: "confirmed", fulfillmentStatus: "preparing" };
+    case "shipped": return { paymentStatus: "confirmed", fulfillmentStatus: "shipped" };
+    case "delivered": return { paymentStatus: "confirmed", fulfillmentStatus: "delivered" };
+    case "cancelled": return { paymentStatus: prevPaymentStatus === "confirmed" ? "refund_needed" : (prevPaymentStatus || "unpaid"), fulfillmentStatus: "cancelled" };
+    default: return { paymentStatus: prevPaymentStatus || "unpaid", fulfillmentStatus: "none" };
+  }
+};
+
+// The payment status an order has now; for an order written before the field existed, derived from its status.
+const currentPaymentStatus = o => o.paymentStatus || (o.status && o.status !== "cancelled" ? splitStatus(o.status).paymentStatus : undefined);
+
+// What the owner has to decide about an old order, from the stockDeducted field alone.
+export const legacyReviewOf = o => {
+  const h = held(o);
+  if (h === "yes" || !ACTIVE.includes(o.status)) return null;
+  if (h === "unknown") return "unknown";
+  return o.status === "pending_payment" ? "unpaid" : "owed";
+};
+
+// One order history row. detail must stay small and never hold a name, address, phone, email or token.
+export const eventOf = (at, actor, type, from, to, detail = {}) => ({ at, actor, type, from, to, detail });
+
+// Stock log rows from planStock's deltas. The store adds orderId.
+export const stockLogOf = (deltas, at, reason, actor) =>
+  deltas.map(d => ({ at, productId: d.id, variant: d.variant, delta: d.delta, reason, actor }));
+
+// ---------- input ----------
+
+// Checks and normalizes the customer's order form. Returns { ok: true, input } or bad_input naming the field.
+export const cleanInput = raw => {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const name = str(r.name).toUpperCase();
+  if (!name || name.length > 60) return bad("name");
+  const phone = str(r.phone);
+  if (phone.replace(/\D/g, "").length < 10 || phone.length > 20) return bad("phone");
+  const email = str(r.email).toLowerCase();
+  if (!email || email.length > 120 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad("email");
+  const igHandle = str(r.igHandle).replace(/^@+/, "");
+  if (igHandle.length > 40) return bad("igHandle");
+  const deliveryMethod = r.deliveryMethod;
+  if (!METHODS.includes(deliveryMethod)) return bad("deliveryMethod");
+
+  const pickup = deliveryMethod === "buena_park";
+  const address = pickup ? "" : str(r.address).toUpperCase();
+  const city = pickup ? "" : str(r.city).toUpperCase();
+  const state = pickup ? "" : str(r.state).toUpperCase();
+  if (address.length > 100 || (deliveryMethod === "delivery" && !address)) return bad("address");
+  if (city.length > 60 || (deliveryMethod === "delivery" && !city)) return bad("city");
+  if (state.length > 20 || (deliveryMethod === "delivery" && !state)) return bad("state");
+  const zip = deliveryMethod === "delivery" ? str(r.zip) : "";
+  if (deliveryMethod === "delivery" && !/^\d{5}$/.test(zip)) return bad("zip");
+  const gateCode = deliveryMethod === "irvine" ? str(r.gateCode) : "";
+  if (deliveryMethod === "irvine" && (!gateCode || gateCode.length > 30)) return bad("gateCode");
+
+  const lang = r.lang === "en" ? "en" : "ko";
+  const promoCode = str(r.promoCode).toUpperCase();
+  if (promoCode.length > 40) return bad("promoCode");
+  const requestId = typeof r.requestId === "string" ? r.requestId : "";
+  if (!/^[A-Za-z0-9-]{16,64}$/.test(requestId)) return bad("requestId");
+  const expectedTotal = r.expectedTotal;
+  if (typeof expectedTotal !== "number" || !Number.isFinite(expectedTotal)) return bad("expectedTotal");
+  if (!Array.isArray(r.lines) || r.lines.length > 100 || r.lines.some(l => !l || typeof l !== "object" || typeof l.id !== "string")) return bad("lines");
+  const lines = r.lines.map(l => ({ id: l.id, qty: l.qty, ...(typeof l.variant === "string" && l.variant ? { variant: l.variant } : {}) }));
+
+  return { ok: true, input: { name, phone, email, igHandle, deliveryMethod, address, city, state, zip, gateCode, lang, promoCode, requestId, expectedTotal, lines } };
+};
+
+const totalsDetail = t => ({ subtotal: t.subtotal, discount: t.discount, shipping: t.shipping, total: t.total });
+const differs = (a, b) => Math.abs(a - b) > 0.004;
+
+// ---------- create ----------
+
+// promo: the promo document looked up by input.promoCode, or null. openUnpaid: open unpaid orders with this email or phone.
+export const planCreate = ({ input, products, promo, code, token, now, openUnpaid }) => {
+  if (openUnpaid >= MAX_OPEN_UNPAID) return fail("too_many_open");
+  let usePromo = null;
+  if (input.promoCode) {
+    const expires = promo ? toMs(promo.expiresAt) : null;
+    if (!promo || promo.active === false || (expires != null && now > expires)) return fail("bad_promo");
+    usePromo = promo;
+  }
+  const t = computeTotals({ products, lines: input.lines, promo: usePromo, deliveryMethod: input.deliveryMethod, zip: input.zip, lang: input.lang });
+  if (!t.ok) return t;
+  if (!t.shipKnown) return bad("zip");
+  if (differs(t.total, input.expectedTotal)) return fail("total_changed", totalsDetail(t));
+  const s = planStock(products, itemLines(t.items));
+  if (!s.ok) return fail("out_of_stock", { issues: s.issues });
+
+  const status = "pending_payment";
+  const order = {
+    orderNum: code, code, token, requestId: input.requestId, status,
+    deliveryMethod: input.deliveryMethod, items: t.items,
+    subtotal: t.subtotal, discount: t.discount, shipping: t.shipping, total: t.total,
+    promo: promoSnapshot(usePromo),
+    customer: { name: input.name, address: input.address, city: input.city, state: input.state, zip: input.zip, gateCode: input.gateCode },
+    phone: input.phone, email: input.email, igHandle: input.igHandle, lang: input.lang,
+    stockDeducted: true, payDeadline: now + PAY_WINDOW_MS,
+    paymentMethod: null, senderName: null, trackingNum: "",
+    createdAt: now, updatedAt: now, cancelledAt: null, cancelledBy: null, legacyReview: null,
+    ...splitStatus(status),
+  };
+  return {
+    ok: true, order, writes: s.writes,
+    events: [eventOf(now, "customer", "create", null, status, { total: t.total })],
+    stockLog: stockLogOf(s.deltas, now, "create", "customer"),
+  };
+};
+
+export const isExpired = (order, now) => order.status === "pending_payment" && typeof toMs(order.payDeadline) === "number" && now > toMs(order.payDeadline);
+
+// ---------- shared result builder ----------
+
+// Wraps a patch with updatedAt, the derived statuses, one event and the stock log rows.
+const done = (order, actor, type, patch, stock = null, detail = {}) => {
+  const from = order.status;
+  const to = patch.status || from;
+  return {
+    ok: true,
+    patch: { ...patch, ...splitStatus(to, currentPaymentStatus(order)), updatedAt: patch.updatedAt ?? null },
+    writes: stock ? stock.writes : {},
+    events: [eventOf(patch.updatedAt, actor, type, from, to, detail)],
+    stockLog: stock ? stockLogOf(stock.deltas, patch.updatedAt, type, actor) : [],
+  };
+};
+
+const takeItems = (order, products) => planStock(products, itemLines(order.items));
+const giveItems = (order, products) => planStock(products, [], itemLines(order.items));
+
+// ---------- customer ----------
+
+export const planCustomer = (order, action, payload, products, now) => {
+  const p = payload || {};
+  const stamp = { updatedAt: now };
+  switch (action) {
+    case "paid": {
+      if (order.status !== "pending_payment" || held(order) !== "yes") return fail("not_payable");
+      if (!["venmo", "zelle"].includes(p.paymentMethod)) return bad("paymentMethod");
+      const sender = str(p.senderName);
+      if (sender.length > 60) return bad("senderName");
+      return done(order, "customer", "paid", { ...stamp, status: "payment_submitted", paymentMethod: p.paymentMethod, senderName: sender || null }, null, { paymentMethod: p.paymentMethod });
+    }
+    case "edit": {
+      if (order.status !== "pending_payment") return fail("not_editable");
+      if (held(order) === "unknown") return fail("needs_review");
+      if (held(order) === "no" || isExpired(order, now)) return fail("not_editable");
+      const lines = Array.isArray(p.lines) ? p.lines.filter(l => l && typeof l === "object").map(l => ({ id: l.id, qty: l.qty, ...(l.variant ? { variant: l.variant } : {}) })) : [];
+      const t = computeTotals({ products, lines, prevLines: order.items || [], promo: order.promo || null, deliveryMethod: order.deliveryMethod, zip: order.customer?.zip || "", lang: order.lang || "ko" });
+      if (!t.ok) return t;
+      if (!t.shipKnown) return bad("zip");
+      if (typeof p.expectedTotal === "number" && differs(t.total, p.expectedTotal)) return fail("total_changed", totalsDetail(t));
+      const s = planStock(products, itemLines(t.items), itemLines(order.items));
+      if (!s.ok) return fail("out_of_stock", { issues: s.issues });
+      return done(order, "customer", "edit", { ...stamp, items: t.items, ...totalsDetail(t) }, s, { total: t.total, prevTotal: order.total });
+    }
+    case "cancel": {
+      if (order.status !== "pending_payment") return fail("not_cancellable");
+      if (held(order) === "unknown") return fail("needs_review");
+      const s = held(order) === "yes" ? giveItems(order, products) : null;
+      return done(order, "customer", "cancel", { ...stamp, status: "cancelled", cancelledBy: "customer", cancelledAt: now, stockDeducted: false }, s, { stockReturned: !!s });
+    }
+    default: return fail("bad_action");
+  }
+};
+
+// ---------- admin ----------
+
+const FROM = {
+  confirm: ["pending_payment", "payment_submitted"],
+  notFound: ["payment_submitted"],
+  revert: ["payment_submitted", "preparing"],
+  prepare: ["confirmed"],
+  ship: ["confirmed", "preparing"],
+  deliver: ["confirmed", "preparing", "shipped"],
+  setTracking: ["pending_payment", "payment_submitted", "confirmed", "preparing", "shipped", "delivered"],
+  cancel: ACTIVE,
+  revive: ["cancelled"],
+  hold: ACTIVE,
+  markHeld: null, // any status, but only while stockDeducted is missing
+  markNotHeld: null,
+  reissueLink: null, // any status
+};
+
+export const planAdmin = (order, action, payload, products, now) => {
+  const p = payload || {};
+  if (!Object.prototype.hasOwnProperty.call(FROM, action)) return fail("bad_action");
+  if (FROM[action] && !FROM[action].includes(order.status)) return fail("bad_transition");
+  const stamp = { updatedAt: now };
+  const h = held(order);
+  const tracking = str(p.trackingNum).slice(0, 40);
+  switch (action) {
+    case "confirm": {
+      if (h === "unknown") return fail("needs_review");
+      if (h === "yes") return done(order, "admin", "confirm", { ...stamp, status: "confirmed" }, null, { stockTaken: false });
+      const s = takeItems(order, products);
+      if (!s.ok) return fail("out_of_stock", { issues: s.issues });
+      return done(order, "admin", "confirm", { ...stamp, status: "confirmed", stockDeducted: true, legacyReview: null }, s, { stockTaken: true });
+    }
+    case "notFound":
+      return done(order, "admin", "notFound", { ...stamp, status: "pending_payment", payDeadline: now + PAY_WINDOW_MS });
+    case "revert":
+      return done(order, "admin", "revert", order.status === "payment_submitted"
+        ? { ...stamp, status: "pending_payment", payDeadline: now + PAY_WINDOW_MS }
+        : { ...stamp, status: "confirmed" });
+    case "prepare":
+      return done(order, "admin", "prepare", { ...stamp, status: "preparing" });
+    case "ship":
+      return done(order, "admin", "ship", { ...stamp, status: "shipped", ...(tracking ? { trackingNum: tracking } : {}) }, null, { hasTracking: !!(tracking || order.trackingNum) });
+    case "deliver":
+      return done(order, "admin", "deliver", { ...stamp, status: "delivered" });
+    case "setTracking":
+      return done(order, "admin", "setTracking", { ...stamp, trackingNum: tracking }, null, { hasTracking: !!tracking });
+    case "cancel": {
+      if (h === "unknown") return fail("needs_review");
+      const s = h === "yes" ? giveItems(order, products) : null;
+      return done(order, "admin", "cancel", { ...stamp, status: "cancelled", cancelledBy: "admin", cancelledAt: now, stockDeducted: false }, s, { stockReturned: !!s });
+    }
+    case "revive": {
+      // A cancelled order still marked as holding stock is not trusted: the old cancel may have given it back already.
+      if (h !== "no") return fail("needs_review");
+      const s = takeItems(order, products);
+      if (!s.ok) return fail("out_of_stock", { issues: s.issues });
+      return done(order, "admin", "revive", { ...stamp, status: "confirmed", stockDeducted: true, cancelledBy: null, cancelledAt: null }, s, { stockTaken: true });
+    }
+    case "hold": {
+      if (h === "unknown") return fail("needs_review");
+      if (h === "yes") return fail("bad_transition");
+      const s = takeItems(order, products);
+      if (!s.ok) return fail("out_of_stock", { issues: s.issues });
+      const patch = { ...stamp, stockDeducted: true, legacyReview: null, ...(order.status === "pending_payment" ? { payDeadline: now + PAY_WINDOW_MS } : {}) };
+      return done(order, "admin", "hold", patch, s, { stockTaken: true });
+    }
+    case "markHeld":
+      if (h !== "unknown") return fail("bad_transition");
+      return done(order, "admin", "markHeld", { ...stamp, stockDeducted: true, legacyReview: null });
+    case "markNotHeld":
+      if (h !== "unknown") return fail("bad_transition");
+      return done(order, "admin", "markNotHeld", { ...stamp, stockDeducted: false, legacyReview: legacyReviewOf({ ...order, stockDeducted: false }) });
+    case "reissueLink": {
+      if (typeof p.token !== "string" || p.token.length < 32) return bad("token");
+      return done(order, "admin", "reissueLink", { ...stamp, token: p.token });
+    }
+  }
+  return fail("bad_action");
+};
+
+// ---------- customer view ----------
+
+// The only order data a customer response may carry: no street address, ZIP, gate code, full phone, email,
+// Instagram ID, sender name, token, or the derived payment/fulfillment fields.
+export const publicView = (order, now) => {
+  const expired = isExpired(order, now);
+  const canPay = order.status === "pending_payment" && held(order) === "yes";
+  const showPayInfo = canPay && !expired;
+  const c = order.customer || {};
+  const digits = String(order.phone || "").replace(/\D/g, "");
+  return {
+    orderNum: order.orderNum ?? null,
+    code: order.code ?? null,
+    status: order.status,
+    expired,
+    lang: order.lang || "ko",
+    items: (order.items || []).map(it => ({ id: it.id, name: it.name, price: it.price, qty: it.qty, ...(it.variant ? { variant: it.variant } : {}) })),
+    subtotal: order.subtotal ?? null,
+    discount: order.discount ?? 0,
+    shipping: order.shipping ?? 0,
+    shipRate: order.deliveryMethod === "delivery" ? getShipCost(c.zip) : 0,
+    total: order.total ?? null,
+    promo: order.promo ? promoSnapshot(order.promo) : null,
+    deliveryMethod: order.deliveryMethod ?? null,
+    city: c.city || "",
+    state: c.state || "",
+    phoneLast4: digits.slice(-4),
+    firstName: String(c.name || "").trim().split(/\s+/)[0] || "",
+    payDeadline: toMs(order.payDeadline),
+    createdAt: toMs(order.createdAt),
+    trackingNum: order.trackingNum || "",
+    paymentMethod: order.paymentMethod ?? null,
+    showPayInfo,
+    canPay,
+    canEdit: showPayInfo,
+    canCancel: order.status === "pending_payment" && held(order) !== "unknown",
+  };
+};
