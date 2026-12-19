@@ -60,3 +60,30 @@ test("a store that throws is ignored and empty tokens are not saved", () => {
   addMyOrder(s, ""); addMyOrder(s, null);
   assert.deepEqual(listMyOrders(s), []);
 });
+
+import { fetchMyOrders } from "../src/myOrders.js";
+
+test("fetchMyOrders asks for at most 5 at a time and keeps the order of the tokens", async () => {
+  const toks = Array.from({ length: 12 }, (_, i) => tok(i));
+  let running = 0, peak = 0;
+  const one = async t => {
+    running += 1; peak = Math.max(peak, running);
+    await new Promise(r => setTimeout(r, 5));
+    running -= 1;
+    if (t === tok(3)) { const e = new Error("x"); e.code = "not_found"; throw e; }
+    if (t === tok(4)) { const e = new Error("x"); e.code = "network"; throw e; }
+    return { view: { code: t.slice(-2) } };
+  };
+  const seen = [];
+  const out = await fetchMyOrders(toks, one, { limit: 5, onItem: r => seen.push(r.token) });
+  assert.ok(peak <= 5 && peak > 1, `peak ${peak}`);
+  assert.deepEqual(out.map(r => r.token), toks);
+  assert.equal(out[3].state, "notfound");
+  assert.equal(out[4].state, "failed");
+  assert.equal(out[0].state, "ok"); assert.equal(out[0].view.code, "t0");
+  assert.equal(seen.length, 12);
+});
+
+test("fetchMyOrders with nothing to fetch returns nothing", async () => {
+  assert.deepEqual(await fetchMyOrders([], async () => { throw new Error("never"); }), []);
+});

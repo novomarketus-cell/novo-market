@@ -25,3 +25,23 @@ export const removeMyOrder = (store, token) => {
 };
 
 export const clearMyOrders = store => dropKey(store, MY_ORDERS_KEY);
+
+// Asks the server about each remembered order, at most `limit` at a time. Resolves to [{ token, state, view }] in the order of the tokens;
+// state is "ok", "notfound" (the server does not know the token) or "failed" (could not reach it). onItem hears each one as it arrives.
+export const fetchMyOrders = async (tokens, fetchOne, { limit = 5, onItem } = {}) => {
+  const out = new Array(tokens.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < tokens.length) {
+      const i = next++;
+      const token = tokens[i];
+      let r;
+      try { r = { token, state: "ok", view: (await fetchOne(token)).view }; }
+      catch (e) { r = { token, state: e && e.code === "not_found" ? "notfound" : "failed", view: null }; }
+      out[i] = r;
+      if (onItem) onItem(r);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tokens.length) }, worker));
+  return out;
+};
