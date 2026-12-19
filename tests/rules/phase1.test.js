@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { initializeTestEnvironment, assertSucceeds, assertFails } from "@firebase/rules-unit-testing";
 import {
   setLogLevel, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-  collection, collectionGroup, query, orderBy, Timestamp,
+  collection, collectionGroup, query, orderBy, where, limit, addDoc, runTransaction, Timestamp,
 } from "firebase/firestore";
 
 setLogLevel("error");
@@ -104,4 +104,98 @@ test("events across all orders (collection group) stay closed, even for admin", 
   await seed();
   await assertFails(getDocs(collectionGroup(ROLES[ADMIN]().firestore(), "events")));
   await assertFails(getDocs(collectionGroup(ROLES.anon().firestore(), "events")));
+});
+
+// ---- R5 lock: the whole table. Collections x roles x {get, list, create, update, delete}. ----
+const ALL = { get: true, list: true, create: true, update: true, delete: true };
+const V3 = [
+  { label: "A", price: 9, stock: 3 },
+  { label: "B", price: 9, stock: 4 },
+];
+const LOCK_SEED = {
+  "products/p1": { nameKo: "국수", price: 9, stock: 5, variants: V3 },
+  "products/p7": { nameKo: "재고없음", price: 9 },
+  "categories/noodle": { name: "noodle" },
+  "promos/SAVE10": { code: "SAVE10", percent: 10 },
+  "orderCodes/ABC234": { orderId: "o1" },
+  "orderRequests/r1": { orderId: "o1", createdAt: at, expireAt: at },
+  "rateLimits/k1": { count: 1, windowStart: at },
+  "secrets/x": { a: 1 },
+};
+
+async function seedLock() {
+  await seed();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    for (const [path, data] of Object.entries(LOCK_SEED)) await setDoc(doc(ctx.firestore(), path), data);
+  });
+}
+
+// [collection, existing doc, what admin may do, what everyone else may do]
+const TABLE = [
+  ["orders", "orders/o1", READ_ONLY, NONE],
+  // Server-only (firebase-admin bypasses rules): closed to every browser, admin included.
+  ["orderCodes", "orderCodes/ABC234", NONE, NONE],
+  ["orderRequests", "orderRequests/r1", NONE, NONE],
+  ["rateLimits", "rateLimits/k1", NONE, NONE],
+  // Customers check coupons through the server (checkPromo); only the admin page reads the list.
+  ["promos", "promos/SAVE10", ALL, NONE],
+  ["products", "products/p1", ALL, READ_ONLY],
+  ["categories", "categories/noodle", ALL, READ_ONLY],
+  ["secrets (unknown collection)", "secrets/x", NONE, NONE],
+];
+
+for (const [name, path, adminMay, othersMay] of TABLE) {
+  const coll = path.split("/")[0];
+  for (const [role, ctx] of Object.entries(ROLES)) {
+    const allowed = role === ADMIN ? adminMay : othersMay;
+    const what = Object.entries(allowed).filter(([, v]) => v).map(([k]) => k).join(", ") || "nothing";
+    test(`lock ${name}: ${role} may ${what}`, async () => {
+      await seedLock();
+      assert.deepEqual(await mismatches(ctx().firestore(), { path, coll }, allowed), []);
+    });
+  }
+}
+
+// The old browser paths that the lock closes, by name.
+const NON_ADMINS = ["anon", "signed-in non-admin", 'claim admin: "true"'];
+const closedPaths = {
+  "places an order (addDoc orders)": (db) =>
+    addDoc(collection(db, "orders"), { status: "pending_payment" }),
+  "looks up orders by phone": (db) =>
+    getDocs(query(collection(db, "orders"), where("phone", "==", "5550000000"))),
+  "looks up an order by its token": (db) =>
+    getDocs(query(collection(db, "orders"), where("token", "==", "x"), limit(1))),
+  "marks an order paid": (db) => updateDoc(doc(db, "orders/o1"), { status: "payment_submitted" }),
+  "changes product stock only": (db) => updateDoc(doc(db, "products/p1"), { stock: 4 }),
+  "changes one flavor's stock only (whole array re-sent)": (db) =>
+    updateDoc(doc(db, "products/p1"), { variants: V3.map((v, i) => (i === 0 ? { ...v, stock: 2 } : v)) }),
+  "gives stock to a product that had none": (db) => updateDoc(doc(db, "products/p7"), { stock: 3 }),
+  "changes stock in a transaction (old deductStockTransaction)": (db) =>
+    runTransaction(db, async (tx) => {
+      const ref = doc(db, "products/p1");
+      const { variants } = (await tx.get(ref)).data();
+      tx.update(ref, { variants: variants.map((v, i) => (i === 0 ? { ...v, stock: v.stock - 1 } : v)) });
+    }),
+  "reads a coupon": (db) => getDoc(doc(db, "promos/SAVE10")),
+};
+for (const role of NON_ADMINS) {
+  for (const [name, call] of Object.entries(closedPaths)) {
+    test(`lock: ${role} ${name} (refused)`, async () => {
+      await seedLock();
+      await assertFails(call(ROLES[role]().firestore()));
+    });
+  }
+}
+
+test("lock: admin still edits products fully (price, flavors, stock)", async () => {
+  await seedLock();
+  const db = ROLES[ADMIN]().firestore();
+  await assertSucceeds(updateDoc(doc(db, "products/p1"), { variants: V3.map((v, i) => (i === 0 ? { ...v, price: 1 } : v)) }));
+  await assertSucceeds(updateDoc(doc(db, "products/p1"), { variants: [...V3, { label: "C", price: 9, stock: 1 }] }));
+  await assertSucceeds(updateDoc(doc(db, "products/p1"), { stock: 4, price: 10 }));
+});
+
+test("lock: admin cannot change an order from the browser", async () => {
+  await seedLock();
+  await assertFails(updateDoc(doc(ROLES[ADMIN]().firestore(), "orders/o1"), { status: "confirmed" }));
 });
