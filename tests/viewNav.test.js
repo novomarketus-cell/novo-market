@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { productPath, productIdFromPath, viewKey, viewUrl, viewFromEntry, planHistory } from "../src/viewNav.js";
+import { productPath, productIdFromPath, orderPath, orderTokenFromPath, viewKey, viewUrl, viewFromEntry, planHistory } from "../src/viewNav.js";
 
 const V = (page, step = 0, sel = null) => ({ page, step, sel });
 const entryOf = (v, prev = null) => ({ key: viewKey(v), ...V(v.page, v.step, v.sel), prev });
@@ -62,4 +62,36 @@ test("planHistory: closing a product opened by link replaces, and forceReplace a
   assert.equal(p.url, "/");
   assert.equal(p.entry.prev, null);
   assert.equal(planHistory(entryOf(V("shop")), V("home"), { forceReplace: true }).action, "replace");
+});
+
+const TOK = "A".repeat(43);
+
+test("order addresses round-trip and reject anything that is not a 43-character token", () => {
+  assert.equal(orderPath(TOK), `/o/${TOK}`);
+  assert.equal(orderTokenFromPath(`/o/${TOK}`), TOK);
+  assert.equal(orderTokenFromPath(`/o/${TOK}/`), TOK);
+  const mixed = "a-_Z0".repeat(8) + "abc"; // 43 characters from the token alphabet
+  assert.equal(orderTokenFromPath(orderPath(mixed)), mixed);
+  for (const bad of ["/", "/o", "/o/", "/o/short", `/o/${"A".repeat(42)}`, `/o/${"A".repeat(44)}`, `/o/${"A".repeat(42)}!`, `/x/o/${TOK}`, `/p/${TOK}`, "", null, undefined]) assert.equal(orderTokenFromPath(bad), null, String(bad));
+});
+
+test("the order page keeps its token in sel and has its own address; the orders list is /orders", () => {
+  assert.equal(viewKey(V("order", 3, TOK)), `order|0|${TOK}`);
+  assert.equal(viewUrl(V("order", 0, TOK)), `/o/${TOK}`);
+  assert.equal(viewUrl(V("order", 0, null)), "/orders"); // no token: nothing to show, the list is the safe place
+  assert.equal(viewUrl(V("history")), "/orders");
+  assert.equal(viewUrl(V("history", 0, "p1")), "/orders");
+  assert.equal(viewUrl(V("cart")), "/");
+  assert.deepEqual(viewFromEntry(entryOf(V("order", 0, TOK))), V("order", 0, TOK));
+});
+
+test("planHistory: showing a placed order swaps the checkout entry, and leaving it goes back to where we were", () => {
+  const checkout = entryOf(V("cart", 1), "cart|0|");
+  const p = planHistory(checkout, V("order", 0, TOK));
+  assert.equal(p.action, "replace");
+  assert.equal(p.url, `/o/${TOK}`);
+  assert.equal(p.entry.prev, "cart|0|");
+  const onOrder = entryOf(V("order", 0, TOK), "cart|0|");
+  assert.equal(planHistory(onOrder, V("cart", 0)).action, "back");
+  assert.equal(planHistory(onOrder, V("shop")).action, "push");
 });

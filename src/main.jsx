@@ -66,10 +66,12 @@ function App() {
     <BrowserRouter>
       <ErrorBoundary>
         <Routes>
-          {/* One layout route keeps NovoMarket mounted (cart and all) when the address moves between / and /p/<id> */}
+          {/* One layout route keeps NovoMarket mounted (cart and all) when the address moves between / and /p/<id> and /o/<token> and /orders */}
           <Route element={<NovoMarket />}>
             <Route path="/" element={null} />
             <Route path="/p/:productId" element={null} />
+            <Route path="/o/:token" element={null} />
+            <Route path="/orders" element={null} />
           </Route>
           <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<NotFound />} />
