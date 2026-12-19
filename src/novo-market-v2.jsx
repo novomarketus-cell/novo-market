@@ -48,7 +48,9 @@ const INSTA = "novo_market_us";
 
 const genId = () => { const ts = Date.now().toString(36).toUpperCase(); const r = Math.random().toString(36).substring(2, 6).toUpperCase(); return `NM-${ts}-${r}`; };
 const formatPhone = (val) => {
-  const digits = val.replace(/\D/g, "").slice(0, 10);
+  let digits = val.replace(/\D/g, "");
+  if (digits.length > 10 && digits[0] === "1") digits = digits.slice(1); // autofill may add the US country code (+1)
+  digits = digits.slice(0, 10);
   if (!digits.length) return "";
   if (digits.length <= 3) return `(${digits}`;
   if (digits.length <= 6) return `(${digits.slice(0,3)}) ${digits.slice(3)}`;
@@ -56,104 +58,205 @@ const formatPhone = (val) => {
 };
 const englishOnly = v => v.replace(/[^\x20-\x7E]/g, "");
 
+/* ─── Display helpers ─── */
+const fmt0 = n => (Math.round(n) === n ? `$${n}` : fmt(n));
+const brandKey = b => (b || "").toLowerCase().replace(/\s+/g, "");
+const brandShort = b => (b || "").split(" ")[0] || "NOVO";
+const trackUrl = num => { const n = num.trim().toUpperCase(); return n.startsWith("1Z") ? CARRIERS.ups + n : n.length >= 20 ? CARRIERS.usps + n : CARRIERS.fedex + n; };
+const picOf = p => p && (p.media || []).find(m => m && m.url && m.type !== "video");
+const hasPic = p => !!picOf(p);
+const hasVars = p => !!(p.variants && p.variants.length);
+const soldOf = p => (hasVars(p) ? p.variants.every(v => (v.stock ?? 0) <= 0) : (p.stock ?? 1) <= 0);
+const orderOf = p => (typeof p.order === "number" ? p.order : 9999);
+// Some products are saved with price 0: they show "ask for price" instead of $0.00 and can't be put in the cart
+const priceOf = p => { const b = basePrice(p); if (b > 0) return b; const vs = (p.variants || []).map(v => Number(v.price)).filter(x => x > 0); return vs.length ? Math.min(...vs) : 0; };
+// Lowest per-item price over the quantity tiers, when it beats the single price
+const bestTier = p => {
+  const b = basePrice(p);
+  if (!b || !p.tiered || !p.tiered.length) return null;
+  const x = p.tiered.map(v => ({ qty: Number(v.qty), price: Number(v.price) })).sort((a, c) => a.price - c.price)[0];
+  return x && x.price < b ? { ...x, off: Math.round(((b - x.price) / b) * 100) } : null;
+};
+const SAFE_TAGS = ["무염", "무첨가", "유기농", "저염"]; // labels parents look for first: shown on photos and as shop filters
+const FLOW = ["pending_payment", "payment_submitted", "confirmed", "preparing", "shipped", "delivered"];
+const reduceMotion = () => typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ─── Theme ───
+   Text in Pretendard; prices, numbers and the logo in NanumSquareRound ('NV Round', @font-face in styles.css).
+   Curves: an inner corner is the outer corner minus the gap, buttons are capsules, header and tab bar are frosted glass. */
+const FD = "'NV Round','Pretendard Variable','Pretendard',-apple-system,'Apple SD Gothic Neo',sans-serif";
+const FT = "'Pretendard Variable','Pretendard',-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo',sans-serif";
+const C = {
+  ink:"#1D1D1F", txt:"#3A3A3C", mid:"#6E6E73", light:"#8E8E93", line:"#E5E5EA", fill:"#F5F5F7", wh:"#FFFFFF",
+  pri:"#2E7D45", priD:"#22603A", priL:"#EAF5EC", priM:"#CBE5D1",
+  sale:"#CF3B4C", danger:"#C8323F", dangerL:"#FCE8E3", note:"#FFF1D2", noteInk:"#7A4A00",
+  glass:"rgba(255,255,255,.78)", blur:"saturate(180%) blur(20px)",
+  tints:["#E7F2E4", "#FFF1D2", "#FCE8E3", "#E6EFF9"], // food colors: zucchini, yolk, peach, sky
+};
+const B = { border:"none", background:"none", cursor:"pointer", fontFamily:FT, fontWeight:600, color:C.ink, padding:0, fontSize:14, textAlign:"left" };
+const NUM = { fontFamily:FD, fontWeight:800 };
+const BTN = { ...B, textAlign:"center", fontSize:16, background:C.pri, color:C.wh, borderRadius:999, padding:"16px 24px", lineHeight:1.2 };
+const BTN_LINE = { ...BTN, background:C.wh, color:C.pri, boxShadow:`inset 0 0 0 1.5px ${C.pri}` };
+const BTN_OFF = { background:C.fill, color:C.light, cursor:"default", boxShadow:"none" };
+const PILL = { ...B, textAlign:"center", fontSize:13, borderRadius:999, padding:"8px 14px", whiteSpace:"nowrap", flexShrink:0 };
+const INP = { width:"100%", boxSizing:"border-box", border:`1.5px solid ${C.line}`, borderRadius:14, padding:"14px 16px", fontSize:16, fontFamily:FT, background:C.wh, color:C.ink, outline:"none" };
+const LBL = { display:"block", fontSize:13, fontWeight:600, color:C.mid, margin:"0 0 6px 2px" };
+const CARD = { background:C.wh, border:`1px solid ${C.line}`, borderRadius:20 };
+const NOTE = { background:C.note, color:C.noteInk, borderRadius:14, padding:"12px 14px", fontSize:13, lineHeight:1.6 };
+const TIGHT = { fontFamily:FT, fontWeight:700, letterSpacing:"-0.022em" };
+const H1 = { ...TIGHT, fontSize:24, color:C.ink, margin:0, lineHeight:1.28 };
+const H2 = { ...TIGHT, fontSize:17, color:C.ink, margin:0, lineHeight:1.35 };
+const GLASS = { background:C.glass, backdropFilter:C.blur, WebkitBackdropFilter:C.blur };
+const CLAMP2 = { display:"-webkit-box", WebkitLineClamp:2, WebkitBoxOrient:"vertical", overflow:"hidden" };
+
 const T = {
   en: {
-    brand:"NOVO MARKET", tag:"Premium Korean Baby & Kids Food",
-    search:"Search products...", cart:"Cart", add:"Add to Cart", sold:"Sold Out", off:"OFF",
-    sub:"Subtotal", ship:"Shipping", free:"FREE", freeNote:`Free shipping on orders $${FREE_SHIP}+`,
-    total:"Total", checkout:"Place Order", empty:"Your cart is empty",
-    info:"Order Information", name:"Full Name", phone:"Phone Number",
-    addr:"Street Address", city:"City", state:"State", zip:"ZIP",
-    vname:"Venmo / Zelle Name", save:"Save my info", submit:"Submit Order",
-    done:"Order Submitted!", orderNum:"Order Number", amt:"Amount to Pay",
-    payMsg:"Choose your payment method below, then tap 'I Paid'.",
-    paid:"I Paid ✓", paidOk:"Payment notification sent! We'll confirm and ship soon.",
-    history:"Orders", none:"No orders found",
-    promo:"Promo code", apply:"Apply", remove:"Remove", back:"← Back",
-    moreFree:"more for free shipping!", ok:"Applied!", bad:"Invalid code", added:"Added!",
-    zipForShip:"Enter ZIP for shipping estimate",
-    shop:"Shop", shopNow:"Shop Now",
-    bulk:"Buy more, save more!", bulkTag:"Bulk discount", ea:"ea", cur:"Current price", mixOk:"Mix & match flavors", pickOpt:"Please select an option first", minNote:(min, short) => `Minimum ${min} (flavors can be mixed) · add ${short} more`, minBlock:(name, min) => `${name}: minimum order is ${min}`, bundleTitle:"Price by quantity", pickFlavors:"Choose flavors · mix & match", inCart:"In cart", viewCart:"View cart", cardFrom:(n, pr) => `${n} for ${pr}`,
-    addrWarn:"⚠️ Please enter your address accurately. We are not responsible for incorrect deliveries.",
-    cancelPolicy:"Cancellation Policy",
-    cancelText:"Orders can only be cancelled before payment is confirmed. Once payment is verified, cancellations are not accepted.",
-    englishOnly:"Please enter all information in English only",
-    phoneLookup:"Enter your phone number and name to find your orders",
-    allCat:"All",
-    pendingPay:"Complete Payment", editOrder:"Edit Order", deleteOrderTxt:"Cancel Order",
-    deleteConfirm:"Are you sure you want to cancel this order?",
-    addMoreItems:"Add items", openOrder:"You have an open order",
-    updateOrder:"Update Order", updated:"Order updated!", deleted:"Order cancelled",
-    itemAdded:"Item added to order!", backToOrders:"← Back to Orders",
-    orderEditing:"Editing Order", payFirst:"Complete your payment",
-    contactUs:"Questions? DM us on Instagram",
-    venmoId:"Venmo ID", zelleId:"Zelle ID (email or phone)",
-    payVenmo:"Pay with Venmo", payZelle:"Pay with Zelle",
-    memo:"Write order # in memo",
-    lookupName:"Your name (as entered when ordering)",
-    outOfStock:"Out of stock", stockIssue:"Some items are no longer available",
-    stockNotEnough:"not enough stock",
-    deliveryMethodLabel:"Delivery Method",
-    deliveryShip:"🚚 Shipping (Nationwide)",
-    deliveryIrvine:"🏠 Irvine Delivery (Free)",
-    deliveryBP:"📍 Buena Park Pickup (Free)",
-    gateCode:"Gate Code (if applicable)",
-    irvineNote:"Free delivery to Irvine area. Please enter your address and gate code.",
-    bpNote:"Pickup at Tint Crew",
-    bpAddr:"6905 Oslo Circle, Ste I, Buena Park, CA 90621",
-    bpHours:"Mon-Fri 9AM-5PM · Sat 8AM-4PM",
-    payCash:"Pay with Cash",
-    cashNote:"Pay cash when you pick up your order at Buena Park.",
+    annc:"Korean baby & kids food, here in the US",
+    langBtn:"한", langName:"한국어로 보기",
+    search:"Search products or brands",
+    tHome:"Home", allProducts:"All products", nShop:"Shop", tBrands:"Brands", cart:"Cart", history:"Orders",
+    fAll:"All", fBulk:"Bulk deals", tagName:x => ({ "무염":"No salt", "유기농":"Organic", "무첨가":"No additives", "저염":"Low salt" }[x] || x),
+    loading:"Loading products…",
+    s1:[`Spend $${FREE_SHIP}`, "and shipping is free"], s1s:"Below that, shipping is set by ZIP code", s1c:"Start shopping",
+    s2:["Free pickup", "at our Buena Park store"], s2s:"Mon–Fri 9AM–5PM, Sat 8AM–4PM. Cash is fine too", s2c:"Browse products",
+    s3:["Buy more,", "pay less for each"], s3s:(nm, q, pr) => `${nm}: ${q}+ at ${pr} each`, s3c:"See bulk deals",
+    slideOf:(i, n) => `Banner ${i} of ${n}`,
+    nItems:n => `${n} items`, nBrands:n => `${n} brands`,
+    dv:[["store", "Buena Park pickup", "Free at our store"], ["box", "Nationwide shipping", `Free over $${FREE_SHIP}`], ["phone", "Venmo or Zelle", "Send it after you order"]],
+    dvLabel:"Good to know before you order",
+    newRow:"First time here? See how ordering works",
+    pickTitle:"Food for your little one.", pickSub:"Start with no-salt, no-additive picks.", seeAll:"See all", more:"See more products",
+    bulkHead:"Cheaper by the bundle.", bulkSub:"Add more, pay less for each.", bulkLine:(q, pr) => `${q}+ at ${pr} each`,
+    brandsHead:"Brands.", brandsSub:n => `${n} brands from Korea.`, brandN:n => `${n} products`,
+    howTitle:"First time here? Here's how ordering works",
+    how:[["Add to cart", "Pick items and choose how to get them."], ["Pay with Venmo or Zelle", "Put the order number in the memo. Cash is fine for pickup."], ["We confirm and prepare", "We start once payment is confirmed. You can cancel until then."], ["Get your order", "Pick up at our Buena Park store, or get it shipped."]],
+    ask:"Questions? DM us on Instagram", dm:"Send a DM",
+    footPickup:"Buena Park pickup", footPay:"Payment", footPayV:"Venmo @novo_market, Zelle 949-330-9090",
+    sold:"Sold out", askPrice:"Ask for price", askPriceBtn:"Ask for the price on Instagram", noPhoto:"Photo coming",
+    add:"Add to cart", pickOpt:"Please select an option first",
+    cardFrom:(n, pr) => `${n} for ${pr}`,
+    count:n => `${n} products`, allBrand:"All brands", noResult:"No products match", clear:"Clear filters",
+    soldShow:n => `Show ${n} sold-out items`, soldHide:"Hide sold-out items",
+    back:"Back", option:"Option",
+    bulkTitle:"The more you buy, the less each costs", mixOk:"Mix flavors, still discounted",
+    qty1:"1", qtyUp:q => `${q}+`, qtyFrom:q => `${q}+`, qtyN:n => `${n} pcs`,
+    curPrice:pr => `Your price now: ${pr} each`, tierHint:"Tap a quantity to put that many in your cart",
+    left:n => `Only ${n} left`, addCart:"Add to cart", viewCart:"View cart", inCart:"In your cart",
+    ways:[["Nationwide shipping", `Free over $${FREE_SHIP}`], ["Buena Park pickup", "Free"]],
+    descMore:"Read more", descLess:"Show less",
+    bundleTitle:"Price by quantity", pickFlavors:"Choose flavors, mix and match", each:"each",
+    minNote:(min, short) => `Minimum ${min} (flavors can be mixed). Add ${short} more`,
+    minBlock:(name, min) => `${name}: minimum order is ${min}`,
+    prevImg:"Previous photo", nextImg:"Next photo",
+    ea:" ea", added:"Added to cart",
+    empty:"Your cart is empty", shopNow:"Browse products", tierOn:"bulk price",
+    dec:"Decrease", inc:"Increase", del:"Remove",
+    promo:"Promo code", apply:"Apply", remove:"Remove", ok:"Promo applied", bad:"That code isn't valid",
+    zip:"ZIP code", zipHint:"Enter your ZIP to see shipping",
+    sub:"Items", disc:"Promo", ship:"Shipping", free:"Free", shipTbd:"Enter ZIP", total:"Total", plusShip:"+ shipping",
+    ship0:`Free shipping over $${FREE_SHIP}`, shipA:a => `Add ${a} more for free shipping`, shipC:"Shipping is free",
+    checkout:"Enter order details",
+    info:"Order details", howGet:"How to get it",
+    dShip:"Shipping (nationwide)", dShipD:`Rate by ZIP, free over $${FREE_SHIP}`,
+    dBP:"Buena Park pickup", dBPD:"Pick up at Tint Crew, cash accepted",
+    bpAddr:"6905 Oslo Circle, Ste I, Buena Park, CA 90621", bpHours:"Mon–Fri 9AM–5PM, Sat 8AM–4PM",
+    who:"Recipient", englishOnly:"This prints on the shipping label, so type in English.",
+    name:"Full name", phone:"Phone number", addr:"Street address", gateCode:"Gate code (if any)", city:"City", state:"State", zipShort:"ZIP",
+    addrWarn:"Please enter your address accurately. We are not responsible for deliveries to a wrong address.",
+    submit:"Place order", submitting:"Placing order…", fillAll:"Please fill in every field",
     reserveNotice:"Orders are not reserved or prepared until payment is confirmed. Please complete payment promptly.",
+    cancelPolicy:"Cancellation policy",
+    cancelText:"Orders can only be cancelled before payment is confirmed. Once payment is verified, cancellations are not accepted.",
+    payTitle:"Order received", payFirst:"Complete your payment", amt:"Amount to send", orderNum:"Order number",
+    step1:"Payment method", step2:"Send to this account", step3:"Account you sent from", sendTo:"Send to",
+    cash:"Cash", copy:"Copy", copied:"Copied",
+    memo:"Put the order number in the memo",
+    venmoId:"Your Venmo ID", zelleId:"Your Zelle email or phone",
+    cashNote:"Pay in cash when you pick up in Buena Park.",
+    paidBtn:"I sent it", paidCash:"I'll pay cash", paying:"Checking…",
+    paidOk:"Payment notice sent", doneSub:"We'll start preparing once it's confirmed. Track it under Orders.", goHome:"Back to home",
+    stockIssue:"Some items are no longer available", outOfStock:"Out of stock", stockNotEnough:"not enough stock",
+    phoneLookup:"Find orders with the phone number and name you used.", lookupName:"Name used when ordering",
+    none:"No orders found for this info", enterLookup:"Enter your phone number and name to see your orders",
+    pendingPay:"Pay now", addMoreItems:"Add items", editOrder:"Edit order", deleteOrderTxt:"Cancel order", track:"Track package",
+    deleteConfirm:"Are you sure you want to cancel this order?", deleted:"Order cancelled", updated:"Order updated", itemAdded:"Item added to order",
+    addingTo:n => `Adding items to order ${n}`, backToOrders:"Back to orders",
+    orderEditing:"Edit order", updateOrder:"Save changes",
+    contactUs:"Questions? DM us on Instagram", close:"Close",
   },
   ko: {
-    brand:"노보마켓", tag:"프리미엄 한국 유아·아동 식품",
-    search:"제품 검색...", cart:"장바구니", add:"담기", sold:"품절", off:"할인",
-    sub:"소계", ship:"배송비", free:"무료", freeNote:`$${FREE_SHIP} 이상 무료배송`,
-    total:"합계", checkout:"주문하기", empty:"장바구니가 비어있습니다",
-    info:"주문 정보", name:"이름", phone:"전화번호",
-    addr:"주소", city:"도시", state:"주(State)", zip:"우편번호",
-    vname:"Venmo / Zelle 표시 이름", save:"다음 주문을 위해 정보 저장", submit:"주문 제출",
-    done:"주문 접수 완료!", orderNum:"주문번호", amt:"결제 금액",
-    payMsg:"아래에서 결제 방법을 선택한 후 '결제 완료'를 눌러주세요.",
-    paid:"결제 완료 ✓", paidOk:"결제 알림이 전송되었습니다! 확인 후 발송해 드리겠습니다.",
-    history:"주문내역", none:"주문 내역 없음",
-    promo:"쿠폰 코드", apply:"적용", remove:"삭제", back:"← 뒤로",
-    moreFree:"추가 시 무료배송!", ok:"쿠폰 적용!", bad:"유효하지 않은 쿠폰", added:"담았습니다!",
-    zipForShip:"우편번호 입력 시 배송비 확인",
-    shop:"홈", shopNow:"쇼핑하기",
-    bulk:"많이 사면 더 저렴해요!", bulkTag:"묶음할인", ea:"개", cur:"현재 적용가", mixOk:"맛 섞어도 할인 적용", pickOpt:"옵션을 먼저 선택해주세요", minNote:(min, short) => `최소 ${min}개부터 주문할 수 있어요 (맛 섞어도 OK) · ${short}개 더 담아주세요`, minBlock:(name, min) => `${name}: 최소 ${min}개부터 주문할 수 있어요`, bundleTitle:"개수별 가격", pickFlavors:"맛별 수량 · 섞어서 담을 수 있어요", inCart:"장바구니", viewCart:"장바구니 보기", cardFrom:(n, pr) => `${n}개 ${pr}부터`,
-    addrWarn:"⚠️ 주소를 정확히 입력해주세요. 잘못된 배송은 책임지지 않습니다.",
+    annc:"미국에서 받는 한국 이유식·유아식 재료",
+    langBtn:"EN", langName:"Switch to English",
+    search:"이유식 재료, 브랜드 검색",
+    tHome:"홈", allProducts:"전체 상품", nShop:"쇼핑", tBrands:"브랜드관", cart:"장바구니", history:"주문조회",
+    fAll:"전체", fBulk:"묶음할인", tagName:x => x,
+    loading:"상품을 불러오고 있어요…",
+    s1:[`$${FREE_SHIP} 넘게 담으면`, "미국 어디든 택배 무료"], s1s:"그 아래는 우편번호로 택배비를 계산해요", s1c:"상품 담으러 가기",
+    s2:["부에나파크 매장에서", "무료로 픽업하세요"], s2s:"월–금 9AM–5PM, 토 8AM–4PM. 현금도 돼요", s2c:"상품 보러 가기",
+    s3:["여러 개 담을수록", "개당 가격이 내려가요"], s3s:(nm, q, pr) => `${nm}, ${q}개부터 개당 ${pr}`, s3c:"묶음할인 보기",
+    slideOf:(i, n) => `${n}개 중 ${i}번째 배너`,
+    nItems:n => `상품 ${n}개`, nBrands:n => `${n}개 브랜드`,
+    dv:[["store", "부에나파크 픽업", "매장에서 무료"], ["box", "미국 전역 택배", `$${FREE_SHIP} 넘으면 무료`], ["phone", "Venmo·Zelle 송금", "주문 후 보내 주세요"]],
+    dvLabel:"주문 전에 알아 두세요",
+    newRow:"처음 오셨나요? 주문 방법 보기",
+    pickTitle:"우리 아이 먹거리.", pickSub:"무염·무첨가부터 골라 보세요.", seeAll:"전체 보기", more:"상품 더 보기",
+    bulkHead:"묶음으로 사면 더 싸요.", bulkSub:"여러 개 담으면 개당 가격이 내려가요.", bulkLine:(q, pr) => `${q}개부터 개당 ${pr}`,
+    brandsHead:"브랜드관.", brandsSub:n => `한국에서 온 ${n}개 브랜드.`, brandN:n => `상품 ${n}개`,
+    howTitle:"처음 오셨나요? 주문은 이렇게 해요",
+    how:[["장바구니에 담기", "상품을 담고 받는 방법을 골라요."], ["Venmo·Zelle로 송금", "주문 번호를 메모에 적어 보내요. 픽업은 현금도 돼요."], ["확인 후 준비", "송금이 확인되면 준비를 시작해요. 그 전까지는 취소할 수 있어요."], ["받기", "부에나파크 매장에서 픽업하거나 택배로 받아요."]],
+    ask:"궁금한 점은 인스타그램 DM으로", dm:"DM 보내기",
+    footPickup:"부에나파크 픽업", footPay:"결제", footPayV:"Venmo @novo_market, Zelle 949-330-9090",
+    sold:"품절", askPrice:"가격 문의", askPriceBtn:"인스타그램으로 가격 묻기", noPhoto:"사진 준비 중",
+    add:"담기", pickOpt:"옵션을 먼저 선택해주세요",
+    cardFrom:(n, pr) => `${n}개 ${pr}부터`,
+    count:n => `상품 ${n}개`, allBrand:"모든 브랜드", noResult:"찾는 상품이 없어요", clear:"필터 지우기",
+    soldShow:n => `지금 품절인 상품 ${n}개 보기`, soldHide:"품절 상품 접기",
+    back:"뒤로", option:"옵션",
+    bulkTitle:"많이 살수록 개당 가격이 내려가요", mixOk:"맛 섞어도 할인",
+    qty1:"1개", qtyUp:q => `${q}개 이상`, qtyFrom:q => `${q}개부터`, qtyN:n => `${n}개`,
+    curPrice:pr => `지금 담은 수량은 개당 ${pr}`, tierHint:"누르면 그 수량만큼 장바구니에 담겨요",
+    left:n => `${n}개 남음`, addCart:"장바구니 담기", viewCart:"장바구니 보기", inCart:"담은 수량",
+    ways:[["미국 전역 택배", `$${FREE_SHIP} 넘으면 무료`], ["부에나파크 픽업", "무료"]],
+    descMore:"설명 더 보기", descLess:"설명 접기",
+    bundleTitle:"개수별 가격", pickFlavors:"맛별 수량 · 섞어서 담을 수 있어요", each:"개당",
+    minNote:(min, short) => `최소 ${min}개부터 주문할 수 있어요 (맛 섞어도 OK). ${short}개 더 담아 주세요`,
+    minBlock:(name, min) => `${name}: 최소 ${min}개부터 주문할 수 있어요`,
+    prevImg:"이전 사진", nextImg:"다음 사진",
+    ea:"개", added:"장바구니에 담았어요",
+    empty:"장바구니가 비어 있어요", shopNow:"상품 보러 가기", tierOn:"묶음 가격",
+    dec:"수량 줄이기", inc:"수량 늘리기", del:"삭제",
+    promo:"쿠폰 코드", apply:"적용", remove:"빼기", ok:"쿠폰을 적용했어요", bad:"쓸 수 없는 쿠폰 코드예요",
+    zip:"우편번호 (ZIP)", zipHint:"우편번호를 넣으면 택배비를 알려 드려요",
+    sub:"상품 금액", disc:"쿠폰 할인", ship:"배송비", free:"무료", shipTbd:"우편번호 입력 후", total:"합계", plusShip:"+ 배송비",
+    ship0:`$${FREE_SHIP} 넘게 담으면 택배비 무료`, shipA:a => `${a} 더 담으면 택배비 무료`, shipC:"택배비 무료로 보내 드려요",
+    checkout:"주문 정보 입력",
+    info:"주문 정보", howGet:"받는 방법",
+    dShip:"택배 (미국 전역)", dShipD:`우편번호로 계산, $${FREE_SHIP} 넘으면 무료`,
+    dBP:"부에나파크 픽업", dBPD:"Tint Crew에서 받기, 현금 결제 가능",
+    bpAddr:"6905 Oslo Circle, Ste I, Buena Park, CA 90621", bpHours:"월–금 9AM–5PM, 토 8AM–4PM",
+    who:"받는 분", englishOnly:"배송 라벨에 인쇄되니 영어로 적어 주세요.",
+    name:"이름", phone:"전화번호", addr:"주소", gateCode:"게이트 코드 (있으면)", city:"도시", state:"주", zipShort:"ZIP",
+    addrWarn:"주소를 정확히 적어 주세요. 잘못 적은 주소로 간 배송은 책임지지 않아요.",
+    submit:"주문 넣기", submitting:"주문 넣는 중…", fillAll:"빈칸을 모두 채워 주세요",
+    reserveNotice:"결제 완료 전까지 주문은 예약되지 않으며, 포장 및 준비가 시작되지 않습니다. 빠른 결제 부탁드립니다.",
     cancelPolicy:"결제취소 정책",
     cancelText:"결제 확인 전에만 주문 취소가 가능합니다. 결제가 확인되면 취소가 불가합니다.",
-    englishOnly:"모든 정보는 영어로만 입력해주세요",
-    phoneLookup:"전화번호와 이름을 입력하여 주문을 조회하세요",
-    allCat:"전체",
-    pendingPay:"결제하기", editOrder:"주문 수정", deleteOrderTxt:"주문 취소",
-    deleteConfirm:"정말 이 주문을 취소하시겠습니까?",
-    addMoreItems:"상품 추가", openOrder:"미결제 주문이 있습니다",
-    updateOrder:"주문 수정 완료", updated:"주문이 수정되었습니다!", deleted:"주문이 취소되었습니다",
-    itemAdded:"주문에 추가되었습니다!", backToOrders:"← 주문내역으로",
-    orderEditing:"주문 수정 중", payFirst:"결제를 완료해주세요",
-    contactUs:"문의사항은 인스타그램 DM으로",
-    venmoId:"Venmo ID", zelleId:"Zelle ID (이메일 또는 전화번호)",
-    payVenmo:"Venmo로 결제", payZelle:"Zelle로 결제",
-    memo:"메모에 주문번호를 꼭 적어주세요",
-    lookupName:"주문 시 입력한 이름",
-    outOfStock:"품절", stockIssue:"일부 상품의 재고가 부족합니다",
-    stockNotEnough:"재고 부족",
-    deliveryMethodLabel:"배송 방법",
-    deliveryShip:"🚚 택배 배송 (전국)",
-    deliveryIrvine:"🏠 얼바인 배달 (무료)",
-    deliveryBP:"📍 부에나파크 픽업 (무료)",
-    gateCode:"게이트 번호 (해당 시)",
-    irvineNote:"얼바인 지역 무료 배달. 주소와 게이트 번호를 입력해주세요.",
-    bpNote:"Tint Crew에서 픽업",
-    bpAddr:"6905 Oslo Circle, Ste I, Buena Park, CA 90621",
-    bpHours:"평일 9AM-5PM · 토요일 8AM-4PM",
-    payCash:"현금 결제",
-    cashNote:"부에나파크 픽업 시 현금으로 결제하세요.",
-    reserveNotice:"결제 완료 전까지 주문은 예약되지 않으며, 포장 및 준비가 시작되지 않습니다. 빠른 결제 부탁드립니다.",
+    payTitle:"주문을 받았어요", payFirst:"송금을 마쳐 주세요", amt:"보낼 금액", orderNum:"주문 번호",
+    step1:"송금 방법", step2:"이 계정으로 보내 주세요", step3:"보낸 계정", sendTo:"받는 계정",
+    cash:"현금", copy:"복사", copied:"복사했어요",
+    memo:"메모에 주문 번호를 꼭 적어 주세요",
+    venmoId:"보내신 Venmo ID", zelleId:"보내신 Zelle 이메일 또는 전화번호",
+    cashNote:"부에나파크에서 받으실 때 현금으로 내세요.",
+    paidBtn:"송금했어요", paidCash:"현금으로 낼게요", paying:"확인하는 중…",
+    paidOk:"송금 알림을 보냈어요", doneSub:"확인하는 대로 준비를 시작해요. 진행 상황은 주문조회에서 볼 수 있어요.", goHome:"홈으로",
+    stockIssue:"일부 상품의 재고가 부족해요", outOfStock:"품절", stockNotEnough:"재고 부족",
+    phoneLookup:"주문할 때 적은 전화번호와 이름으로 찾아요.", lookupName:"주문할 때 적은 이름",
+    none:"이 정보로 넣은 주문이 없어요", enterLookup:"전화번호와 이름을 넣으면 주문이 보여요",
+    pendingPay:"송금하기", addMoreItems:"상품 추가", editOrder:"주문 수정", deleteOrderTxt:"주문 취소", track:"배송 조회",
+    deleteConfirm:"정말 이 주문을 취소하시겠습니까?", deleted:"주문을 취소했어요", updated:"주문을 수정했어요", itemAdded:"주문에 상품을 추가했어요",
+    addingTo:n => `주문 ${n}에 상품을 추가해요`, backToOrders:"주문조회로",
+    orderEditing:"주문 수정", updateOrder:"수정 완료",
+    contactUs:"문의사항은 인스타그램 DM으로", close:"닫기",
   },
 };
 
@@ -161,58 +264,125 @@ const STATUS_LABEL = {
   en:{ pending_payment:"Pending Payment", payment_submitted:"Payment Submitted", confirmed:"Confirmed", preparing:"Preparing", shipped:"Shipped", delivered:"Delivered", cancelled:"Cancelled" },
   ko:{ pending_payment:"결제 대기", payment_submitted:"결제 확인중", confirmed:"결제 확인", preparing:"준비중", shipped:"배송중", delivered:"배송 완료", cancelled:"취소" },
 };
-const STATUS_COLOR = { pending_payment:"#E67E22", payment_submitted:"#F39C12", confirmed:"#27AE60", preparing:"#2980B9", shipped:"#8E44AD", delivered:"#2C3E50", cancelled:"#95A5A6" };
 
-/* ─── Icon set (Lucide-style line icons) ─── */
-const Icon = ({ name, size = 22, stroke = 1.8, color = "currentColor" }) => {
-  const common = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: color, strokeWidth: stroke, strokeLinecap: "round", strokeLinejoin: "round" };
-  const paths = {
-    cart: <><circle cx="9" cy="21" r="1" /><circle cx="20" cy="21" r="1" /><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" /></>,
-    search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
-    list: <><path d="M9 6h11M9 12h11M9 18h11" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" /></>,
-    home: <><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2h-4v-7h-6v7H5a2 2 0 0 1-2-2z" /></>,
-    info: <><circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" /></>,
-    chevronLeft: <path d="m15 18-6-6 6-6" />,
-  };
-  return <svg {...common}>{paths[name] || null}</svg>;
+/* ─── Line icons (inline SVG, no library) ─── */
+const Ico = ({ children, size = 22, sw = 1.9 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: "block", flexShrink: 0 }}>{children}</svg>
+);
+const I = {
+  home: <path d="M4 10.5L12 4l8 6.5V20h-5.5v-5.5h-5V20H4z" />,
+  bag: <><path d="M5 8h14l-1 12H6L5 8z" /><path d="M9 8V6.5a3 3 0 0 1 6 0V8" /></>,
+  receipt: <><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z" /><path d="M9.5 8.5h5M9.5 12.5h5" /></>,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  x: <path d="M6 6l12 12M18 6L6 18" />,
+  back: <path d="M15 5l-7 7 7 7" />,
+  next: <path d="M9 5l7 7-7 7" />,
+  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  tag: <><path d="M3.5 12.5V4.5h8l9 9-8 8z" /><circle cx="8" cy="9" r="1.4" /></>,
+  grid: <><rect x="4" y="4" width="6.5" height="6.5" rx="1.8" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8" /></>,
+  store: <><path d="M4.5 9.5L6 4.5h12l1.5 5" /><path d="M4.5 9.5h15a2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0z" /><path d="M5.5 12v8h13v-8" /><path d="M10 20v-4.5h4V20" /></>,
+  box: <><path d="M12 3.5l8 4v9l-8 4-8-4v-9z" /><path d="M4 7.5l8 4 8-4M12 11.5v9" /></>,
+  phone: <><rect x="6.5" y="3" width="11" height="18" rx="2.6" /><path d="M10.5 17.5h3" /></>,
+  play: <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none" />,
 };
 
-/* ─── LazyImg ─── */
-function LazyImg({ src, alt, style, onClick }) {
-  const [ok, setOk] = useState(false); const [vis, setVis] = useState(false); const ref = useRef(null);
-  useEffect(() => { if (!ref.current) return; const o = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setVis(true); o.disconnect(); } }, { rootMargin: "200px" }); o.observe(ref.current); return () => o.disconnect(); }, []);
-  return <div ref={ref} style={{ ...style, background: "#F0EDE8", position: "relative", overflow: "hidden" }} onClick={onClick}>
-    {vis && <img src={src} alt={alt || ""} loading="lazy" onLoad={() => setOk(true)} style={{ width: "100%", height: "100%", objectFit: "contain", opacity: ok ? 1 : 0, transition: "opacity .3s" }} />}
-    {(!vis || !ok) && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#CCC", fontSize: 14 }}>⏳</div>}
-  </div>;
+/* ─── Small shared pieces ─── */
+const stepper = (q, onDec, onInc, { small, decOff, incOff, labels = ["−", "+"] } = {}) => {
+  const s = small ? 34 : 48;
+  const b = off => ({ ...B, width: s, height: s, display: "flex", alignItems: "center", justifyContent: "center", opacity: off ? 0.3 : 1, cursor: off ? "default" : "pointer" });
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", background: C.fill, borderRadius: 999, flexShrink: 0 }}>
+      <button type="button" style={b(decOff)} onClick={onDec} disabled={decOff} aria-label={labels[0]}><Ico size={small ? 15 : 18}>{I.minus}</Ico></button>
+      <span style={{ ...NUM, minWidth: small ? 18 : 24, textAlign: "center", fontSize: small ? 15 : 17 }}>{q}</span>
+      <button type="button" style={b(incOff)} onClick={onInc} disabled={incOff} aria-label={labels[1]}><Ico size={small ? 15 : 18}>{I.plus}</Ico></button>
+    </span>
+  );
+};
+const meter = (pct, label, max = 100, now) => {
+  const v = Math.max(0, Math.min(100, pct));
+  return (
+    <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={now ?? Math.round(v)} style={{ display: "block", height: 6, borderRadius: 3, background: C.priM, overflow: "hidden" }}>
+      <span style={{ display: "block", height: "100%", width: `${v}%`, borderRadius: 3, background: C.pri, transition: "width .4s ease" }} />
+    </span>
+  );
+};
+const thumb = (p, size = 52, radius = 12, dim, bg = C.fill) => {
+  const m = picOf(p);
+  return (
+    <span style={{ width: size, height: size, borderRadius: radius, background: bg, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      {m ? <img src={m.url} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", opacity: dim ? 0.5 : 1, filter: dim ? "grayscale(1)" : "none" }} />
+        : p && p.image ? <span aria-hidden="true" style={{ fontSize: Math.round(size * 0.45), opacity: dim ? 0.5 : 1 }}>{p.image}</span>
+        : <span aria-hidden="true" style={{ padding: 4, textAlign: "center", fontFamily: FD, fontSize: Math.max(10, Math.round(size * 0.17)), fontWeight: 800, lineHeight: 1.25, color: C.mid, opacity: dim ? 0.5 : 1, wordBreak: "keep-all" }}>{brandShort(p && p.brand)}</span>}
+    </span>
+  );
+};
+const roundBtn = (icon, onClick, label, badge) => (
+  <button type="button" onClick={onClick} aria-label={label} style={{ ...B, position: "relative", width: 44, height: 44, borderRadius: 22, border: `1px solid ${C.line}`, background: C.wh, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+    <Ico size={20}>{icon}</Ico>
+    {badge > 0 && <span style={{ ...NUM, position: "absolute", top: -3, right: -3, minWidth: 19, height: 19, padding: "0 5px", boxSizing: "border-box", borderRadius: 10, background: C.pri, color: C.wh, fontSize: 11, display: "flex", alignItems: "center", justifyContent: "center" }}>{badge}</span>}
+  </button>
+);
+const row2 = (a, b, strong, color) => (
+  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, padding: "5px 0", fontSize: strong ? 16 : 14 }}>
+    <span style={{ color: strong ? C.ink : C.mid, fontWeight: strong ? 700 : 400 }}>{a}</span>
+    <span style={strong ? { ...NUM, fontSize: 25 } : { fontWeight: 600, fontSize: 14, color: color || C.ink }}>{b}</span>
+  </div>
+);
+
+function useWidth() {
+  const [w, setW] = useState(typeof window !== "undefined" ? window.innerWidth : 390);
+  useEffect(() => { const f = () => setW(window.innerWidth); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
+  return w;
 }
 
-/* ─── Gallery ─── */
-function Gallery({ media, emoji, name }) {
+/* ─── LazyImg: loads when near the screen, fades in ─── */
+function LazyImg({ src, alt, style, fit = "cover", dim }) {
+  const [ok, setOk] = useState(false); const [vis, setVis] = useState(false); const ref = useRef(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    if (typeof IntersectionObserver === "undefined") { setVis(true); return; }
+    const o = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setVis(true); o.disconnect(); } }, { rootMargin: "300px" });
+    o.observe(ref.current);
+    return () => o.disconnect();
+  }, []);
+  return <span ref={ref} style={{ display: "block", overflow: "hidden", background: C.fill, ...style }}>
+    {vis && <img src={src} alt={alt || ""} onLoad={() => setOk(true)} style={{ width: "100%", height: "100%", objectFit: fit, opacity: ok ? (dim ? 0.5 : 1) : 0, filter: dim ? "grayscale(1)" : "none", transition: "opacity .35s ease" }} />}
+  </span>;
+}
+
+/* ─── Gallery: square, photos and videos, swipe, thumbnails ─── */
+function Gallery({ media, name, fallback, dim, t }) {
+  const list = (media || []).filter(m => m && m.url);
   const [idx, setIdx] = useState(0); const [ts, setTs] = useState(null); const [playing, setPlaying] = useState(false);
-  const vRef = useRef(null); const [imgH, setImgH] = useState(300); const imgRef = useRef(null);
-  const cur = media && media.length ? media[idx] : null; const multi = media && media.length > 1;
-  const go = i => { setIdx(i); setPlaying(false); if (vRef.current) vRef.current.pause(); };
-  const next = () => go(idx < media.length - 1 ? idx + 1 : 0); const prev = () => go(idx > 0 ? idx - 1 : media.length - 1);
-  const handleImgLoad = e => { const img = e.target; if (img.naturalWidth && img.naturalHeight) { const w = imgRef.current?.clientWidth || 400; setImgH(Math.min(Math.max(w * img.naturalHeight / img.naturalWidth, 200), 500)); } };
-  if (!media || !media.length) return <div style={{ height: 280, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 80, background: "#F5F2ED", borderRadius: 14 }}>{emoji || "📦"}</div>;
+  const vRef = useRef(null);
+  if (!list.length) return <div style={{ aspectRatio: "1 / 1", borderRadius: 24, background: C.tints[0], display: "flex", alignItems: "center", justifyContent: "center" }}>{fallback}</div>;
+  const i = Math.min(idx, list.length - 1); const cur = list[i]; const multi = list.length > 1;
+  const go = n => { setIdx(n); setPlaying(false); if (vRef.current) vRef.current.pause(); };
+  const next = () => go(i < list.length - 1 ? i + 1 : 0); const prev = () => go(i > 0 ? i - 1 : list.length - 1);
+  const arrow = (side, onClick, icon, label) => <button type="button" onClick={e => { e.stopPropagation(); onClick(); }} aria-label={label} style={{ ...B, ...GLASS, position: "absolute", [side]: 12, top: "calc(50% - 19px)", width: 38, height: 38, borderRadius: 19, display: "flex", alignItems: "center", justifyContent: "center" }}><Ico size={18}>{icon}</Ico></button>;
   return <div>
-    <div ref={imgRef} style={{ width: "100%", height: imgH, borderRadius: 14, overflow: "hidden", background: "#F5F2ED", position: "relative" }}
-      onTouchStart={e => setTs(e.touches[0].clientX)} onTouchEnd={e => { if (ts === null) return; const d = ts - e.changedTouches[0].clientX; if (Math.abs(d) > 50) { d > 0 ? next() : prev(); } setTs(null); }}>
-      {cur.type === "video" ? <div style={{ width: "100%", height: "100%", position: "relative" }}>
-        <video ref={vRef} src={cur.url} poster={cur.poster} controls={playing} playsInline preload="none" style={{ width: "100%", height: "100%", objectFit: "contain" }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
-        {!playing && <div onClick={() => { if (vRef.current) vRef.current.play(); }} style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,.25)", cursor: "pointer" }}><div style={{ width: 56, height: 56, borderRadius: "50%", background: "rgba(255,255,255,.9)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22 }}>▶</div></div>}
-      </div> : <img src={cur.url} alt={name} onLoad={handleImgLoad} style={{ width: "100%", height: "100%", objectFit: "contain" }} />}
-      {multi && <><button onClick={e => { e.stopPropagation(); prev(); }} style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)", width: 32, height: 32, borderRadius: "50%", border: "none", background: "rgba(255,255,255,.85)", cursor: "pointer", fontSize: 15, display: "flex", alignItems: "center", justifyContent: "center" }}>‹</button><button onClick={e => { e.stopPropagation(); next(); }} style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", width: 32, height: 32, borderRadius: "50%", border: "none", background: "rgba(255,255,255,.85)", cursor: "pointer", fontSize: 15, display: "flex", alignItems: "center", justifyContent: "center" }}>›</button></>}
-      {multi && <div style={{ position: "absolute", bottom: 8, right: 8, background: "rgba(0,0,0,.6)", color: "#FFF", borderRadius: 10, padding: "2px 8px", fontSize: 10, fontWeight: 600 }}>{idx + 1}/{media.length}</div>}
+    <div onTouchStart={e => setTs(e.touches[0].clientX)} onTouchEnd={e => { if (ts === null) return; const d = ts - e.changedTouches[0].clientX; if (Math.abs(d) > 50) { d > 0 ? next() : prev(); } setTs(null); }}
+      style={{ position: "relative", aspectRatio: "1 / 1", borderRadius: 24, overflow: "hidden", background: C.fill }}>
+      {cur.type === "video" ? <>
+        <video ref={vRef} src={cur.url} poster={cur.poster} controls={playing} playsInline preload="none" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
+        {!playing && <button type="button" onClick={() => { if (vRef.current) vRef.current.play(); }} aria-label="Play" style={{ ...B, position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,.18)", color: C.ink }}><span style={{ ...GLASS, width: 64, height: 64, borderRadius: 32, display: "flex", alignItems: "center", justifyContent: "center" }}><Ico size={26}>{I.play}</Ico></span></button>}
+      </> : <img src={cur.url} alt={name} style={{ width: "100%", height: "100%", objectFit: "contain", opacity: dim ? 0.6 : 1 }} />}
+      {multi && arrow("left", prev, I.back, t.prevImg)}
+      {multi && arrow("right", next, I.next, t.nextImg)}
+      {multi && <span style={{ ...GLASS, ...NUM, position: "absolute", right: 12, bottom: 12, borderRadius: 999, padding: "5px 10px", fontSize: 12 }}>{i + 1} / {list.length}</span>}
     </div>
-    {multi && <div style={{ display: "flex", gap: 5, marginTop: 8, overflowX: "auto" }}>{media.map((m, i) => <div key={i} onClick={() => go(i)} style={{ width: 50, height: 50, borderRadius: 7, overflow: "hidden", border: idx === i ? "2px solid #6AADCC" : "2px solid transparent", cursor: "pointer", flexShrink: 0, opacity: idx === i ? 1 : .6, background: "#F0EDE8" }}>{m.type === "video" ? <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: "#222", color: "#FFF", fontSize: 16 }}>▶</div> : <img src={m.url} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain" }} />}</div>)}</div>}
-    {multi && <div style={{ display: "flex", justifyContent: "center", gap: 4, marginTop: 6 }}>{media.map((_, i) => <div key={i} onClick={() => go(i)} style={{ width: idx === i ? 16 : 6, height: 6, borderRadius: 3, background: idx === i ? "#6AADCC" : "#D0CCC5", cursor: "pointer", transition: "all .2s" }} />)}</div>}
+    {multi && <div className="nv-scroll" style={{ display: "flex", gap: 8, marginTop: 10, overflowX: "auto", padding: 3 }}>
+      {list.map((m, n) => <button type="button" key={n} onClick={() => go(n)} aria-label={`${n + 1} / ${list.length}`} aria-pressed={i === n} style={{ ...B, width: 58, height: 58, borderRadius: 12, overflow: "hidden", flexShrink: 0, background: C.fill, boxShadow: i === n ? `0 0 0 2px ${C.pri}` : "none", opacity: i === n ? 1 : 0.75 }}>
+        {m.type === "video" ? <span style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: "#2C2C2E", color: C.wh }}><Ico size={18}>{I.play}</Ico></span> : <img src={m.url} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
+      </button>)}
+    </div>}
   </div>;
 }
 
 /* ─── EditOrderPanel ─── */
-function EditOrderPanel({ order, products, lang, t, C, B, pName, onClose, onUpdate, onDelete }) {
+function EditOrderPanel({ order, products, lang, t, pName, onClose, onUpdate, onDelete, langSlot }) {
   const [editItems, setEditItems] = useState((order.items || []).map(it => {
     const pd = products.find(p => p.id === it.id);
     return { ...it, nameEn: pd?.nameEn, nameKo: pd?.nameKo, tiered: pd?.tiered, price: pd ? basePrice(pd) : it.price };
@@ -220,26 +390,34 @@ function EditOrderPanel({ order, products, lang, t, C, B, pName, onClose, onUpda
   const editSub = editItems.reduce((s, it) => { const pd = products.find(p => p.id === it.id); const tp = pd ? lineUnitPrice(pd, it, editItems) : it.price; return s + (Math.round(tp * 100) * it.qty) / 100; }, 0);
   const editShip = editSub >= FREE_SHIP ? 0 : getShipCost(order.customer?.zip);
   const editTotal = Math.round((editSub + editShip) * 100) / 100;
-  return <div style={{ padding: 16, paddingBottom: 100 }}>
-    <button onClick={onClose} style={{ ...B, background: "none", color: C.pri, padding: "0 0 14px", fontSize: 14 }}>{t.backToOrders}</button>
-    <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 20, marginBottom: 4 }}>✏️ {t.orderEditing}</h2>
-    <div style={{ fontSize: 13, color: C.pri, fontWeight: 700, marginBottom: 16 }}>{order.orderNum}</div>
-    {editItems.map((item, idx) => { const nm = pName(item); const pd = products.find(p => p.id === item.id); const tp = pd ? lineUnitPrice(pd, item, editItems) : item.price;
-      return <div key={item.id + "-" + idx} style={{ background: C.card, borderRadius: 12, padding: 10, marginBottom: 8, display: "flex", gap: 10, alignItems: "center", border: `1px solid ${C.bdr}` }}>
-        <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12, fontWeight: 700, marginBottom: 3 }}>{nm || item.name}</div><div style={{ fontSize: 13, fontWeight: 800, color: C.pri }}>{fmt(tp)} × {item.qty} = {fmt(Math.round(tp * item.qty * 100) / 100)}</div></div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <button onClick={() => { const ni = [...editItems]; if (ni[idx].qty > 1) { ni[idx] = { ...ni[idx], qty: ni[idx].qty - 1 }; setEditItems(ni); } }} style={{ ...B, width: 26, height: 26, background: C.priL, color: C.pri, fontSize: 14, padding: 0 }}>−</button>
-          <span style={{ fontWeight: 700, fontSize: 13, minWidth: 16, textAlign: "center" }}>{item.qty}</span>
-          <button onClick={() => { const ni = [...editItems]; ni[idx] = { ...ni[idx], qty: ni[idx].qty + 1 }; setEditItems(ni); }} style={{ ...B, width: 26, height: 26, background: C.priL, color: C.pri, fontSize: 14, padding: 0 }}>+</button>
-        </div>
-        <button onClick={() => setEditItems(editItems.filter((_, i) => i !== idx))} style={{ ...B, background: "none", color: C.danger, fontSize: 14, padding: 4 }}>🗑</button>
-      </div>; })}
-    <div style={{ background: C.card, borderRadius: 12, padding: 14, border: `1px solid ${C.bdr}`, marginTop: 10 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}><span style={{ color: C.light }}>{t.sub}</span><span style={{ fontWeight: 700 }}>{fmt(editSub)}</span></div>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}><span style={{ color: C.light }}>{t.ship}</span><span style={{ fontWeight: 700 }}>{editShip === 0 ? `🎉 ${t.free}` : fmt(editShip)}</span></div>
-      <div style={{ borderTop: `1px solid ${C.bdr}`, paddingTop: 10, display: "flex", justifyContent: "space-between", fontSize: 17, fontWeight: 800 }}><span>{t.total}</span><span style={{ color: C.pri }}>{fmt(editTotal)}</span></div>
+  const setQ = (idx, q) => { const ni = [...editItems]; ni[idx] = { ...ni[idx], qty: q }; setEditItems(ni); };
+  return <div style={{ maxWidth: 600, margin: "0 auto", padding: "0 16px", boxSizing: "border-box" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px 0 18px" }}>
+      {roundBtn(I.back, onClose, t.backToOrders)}
+      <h1 style={{ ...H1, fontSize: 23, flex: 1 }}>{t.orderEditing}</h1>
+      {langSlot}
     </div>
-    <button onClick={() => { if (editItems.length === 0) onDelete(order); else onUpdate(order, editItems); }} style={{ ...B, width: "100%", padding: 14, marginTop: 14, fontSize: 14, background: C.pri, color: "#FFF", borderRadius: 12 }}>{editItems.length === 0 ? `🗑 ${t.deleteOrderTxt}` : `✓ ${t.updateOrder}`}</button>
+    <div style={{ fontSize: 13.5, color: C.mid, margin: "-6px 2px 16px" }}>{t.orderNum} <strong style={{ color: C.ink }}>{order.orderNum}</strong></div>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      {editItems.map((item, idx) => { const nm = pName(item); const pd = products.find(p => p.id === item.id); const tp = pd ? lineUnitPrice(pd, item, editItems) : item.price;
+        return <div key={item.id + "-" + idx} style={{ ...CARD, padding: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+            <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.35, minWidth: 0 }}>{nm || item.name}</div>
+            <button type="button" onClick={() => setEditItems(editItems.filter((_, i) => i !== idx))} aria-label={`${nm || item.name} ${t.del}`} style={{ ...B, color: C.light, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", margin: "-6px -6px 0 0", flexShrink: 0 }}><Ico size={17}>{I.x}</Ico></button>
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginTop: 10 }}>
+            {stepper(item.qty, () => { if (item.qty > 1) setQ(idx, item.qty - 1); }, () => setQ(idx, item.qty + 1), { small: true, decOff: item.qty <= 1, labels: [t.dec, t.inc] })}
+            <span style={{ fontSize: 12.5, color: C.mid, flex: 1, textAlign: "right" }}>{fmt(tp)} × {item.qty}</span>
+            <span style={{ ...NUM, fontSize: 16 }}>{fmt(Math.round(tp * item.qty * 100) / 100)}</span>
+          </div>
+        </div>; })}
+    </div>
+    <div style={{ ...CARD, padding: "12px 18px", marginTop: 12 }}>
+      {row2(t.sub, fmt(editSub))}
+      {row2(t.ship, editShip === 0 ? t.free : fmt(editShip), false, editShip === 0 ? C.priD : C.ink)}
+      <div style={{ borderTop: `1px solid ${C.line}`, marginTop: 8, paddingTop: 8 }}>{row2(t.total, fmt(editTotal), true)}</div>
+    </div>
+    <button type="button" onClick={() => { if (editItems.length === 0) onDelete(order); else onUpdate(order, editItems); }} style={{ ...BTN, width: "100%", marginTop: 16, ...(editItems.length === 0 ? { background: C.danger } : {}) }}>{editItems.length === 0 ? t.deleteOrderTxt : t.updateOrder}</button>
   </div>;
 }
 
@@ -247,10 +425,14 @@ function EditOrderPanel({ order, products, lang, t, C, B, pName, onClose, onUpda
    MAIN — Firebase connected
    ═══════════════════════════════════════════════════════ */
 export default function NovoMarket() {
+  const vw = useWidth();
+  const wide = vw >= 960; // desktop layout
+  const cols = vw >= 1180 ? 5 : vw >= 960 ? 4 : vw >= 640 ? 3 : 2;
   const [lang, setLang] = useState("ko");
-  const [page, setPage] = useState("shop");
-  const [cat, setCat] = useState("all");
-  const [brandFilter, setBrandFilter] = useState("all");
+  const [page, setPage] = useState("home"); // "home" | "shop" | "brands" | "cart" | "history"
+  const [filter, setFilter] = useState("all"); // "all" | "c:<category id>" | "bulk" | "t:<tag>"
+  const [homeFilter, setHomeFilter] = useState("all");
+  const [brandFilter, setBrandFilter] = useState("all"); // brandKey() of a brand, or "all"
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState([]);
   const [toast, setToast] = useState(null);
@@ -259,7 +441,6 @@ export default function NovoMarket() {
   const [selProd, setSelProd] = useState(null);
   const [step, setStep] = useState(0);
   const [info, setInfo] = useState({ name:"", phone:"", addr:"", city:"", state:"", zip:"", gateCode:"" });
-  const [saveInfo, setSaveInfo] = useState(true);
   const [order, setOrder] = useState(null);
   const [histPhone, setHistPhone] = useState("");
   const [histName, setHistName] = useState("");
@@ -273,7 +454,14 @@ export default function NovoMarket() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPaying, setIsPaying] = useState(false);
   const [selVariant, setSelVariant] = useState(null);
-  const [deliveryMethod, setDeliveryMethod] = useState("delivery"); // "delivery" | "irvine" | "buena_park"
+  // "delivery" | "irvine" | "buena_park". Irvine delivery is not offered on the public page any more
+  // (orders get dropped off case by case), but 'irvine' stays for the admin page and existing orders.
+  const [deliveryMethod, setDeliveryMethod] = useState("delivery");
+  const [slide, setSlide] = useState(0);
+  const [showSold, setShowSold] = useState(false);
+  const [descOpen, setDescOpen] = useState(false);
+  const heroRef = useRef(null);
+  const listScroll = useRef(0); // scroll position of the list a product detail was opened from
 
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -310,11 +498,25 @@ export default function NovoMarket() {
     };
   }, [selProd]);
 
-  const activeProducts = useMemo(() => products.filter(p => p.active !== false), [products]);
+  // We restore list scroll ourselves when a product detail closes
+  useEffect(() => { if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual"; }, []);
+  useEffect(() => {
+    if (selProd) { window.scrollTo(0, 0); return; }
+    const y = listScroll.current; listScroll.current = 0;
+    if (y) requestAnimationFrame(() => window.scrollTo(0, y));
+  }, [selProd]);
+
+  // In stock first, then the admin's display order, then name
+  const activeProducts = useMemo(() => products.filter(p => p.active !== false).sort((a, b) => soldOf(a) - soldOf(b) || orderOf(a) - orderOf(b) || (a.nameKo || "").localeCompare(b.nameKo || "")), [products]);
   const catList = useMemo(() => Object.entries(categories).map(([id, data]) => ({
     id, nameEn: typeof data === "string" ? data : (data.nameEn || id), nameKo: typeof data === "string" ? data : (data.nameKo || data),
   })), [categories]);
-  const brandList = useMemo(() => [...new Set(activeProducts.map(p => p.brand).filter(Boolean))].sort(), [activeProducts]);
+  // Brands merged by name ignoring case and spaces, most products first
+  const brandList = useMemo(() => {
+    const m = new Map();
+    activeProducts.forEach(p => { if (!p.brand) return; const k = brandKey(p.brand); const e = m.get(k) || { key: k, name: p.brand, n: 0 }; e.n += 1; m.set(k, e); });
+    return [...m.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }, [activeProducts]);
 
   // Cart line for a product (and option): variant lines carry the option's price
   const cartItemOf = (p, variant, qty) => {
@@ -339,15 +541,23 @@ export default function NovoMarket() {
   const total = Math.round((afterDisc + shipCost) * 100) / 100;
   const cartN = cart.reduce((s, c) => s + c.qty, 0);
 
+  const filters = useMemo(() => {
+    const fs = [{ k: "all", label: t.fAll, test: () => true }, ...catList.map(c => ({ k: `c:${c.id}`, label: lang === "en" ? c.nameEn : c.nameKo, test: p => p.category === c.id }))];
+    fs.push({ k: "bulk", label: t.fBulk, test: p => !!(p.tiered && p.tiered.length) });
+    SAFE_TAGS.forEach(tag => fs.push({ k: `t:${tag}`, label: t.tagName(tag), test: p => (p.tags || []).some(x => x.label === tag) }));
+    return fs.map(f => ({ ...f, n: activeProducts.filter(f.test).length })).filter(f => f.k === "all" || f.n > 0);
+  }, [catList, activeProducts, lang]);
+  const testOf = k => (filters.find(f => f.k === k) || filters[0]).test;
+  const fTest = testOf(filter);
   const filtered = useMemo(() => activeProducts.filter(p => {
-    if (cat !== "all" && p.category !== cat) return false;
-    if (brandFilter !== "all" && p.brand !== brandFilter) return false;
+    if (!fTest(p)) return false;
+    if (brandFilter !== "all" && brandKey(p.brand) !== brandFilter) return false;
     if (!search) return true;
     const q = search.toLowerCase();
     const fields = [p.nameKo, p.nameEn, p.brand, p.descKo, p.descEn, categories[p.category]?.nameKo || categories[p.category] || p.category].filter(Boolean);
     if (p.tags) fields.push(...p.tags.map(t => t.label));
     return fields.some(f => String(f).toLowerCase().includes(q));
-  }), [cat, brandFilter, search, activeProducts, categories]);
+  }), [fTest, brandFilter, search, activeProducts, categories]);
 
   const handleInfoChange = (key, val) => {
     if (key === "phone") setInfo(p => ({ ...p, phone: formatPhone(val) }));
@@ -533,8 +743,6 @@ export default function NovoMarket() {
     setToast(t.itemAdded);
   };
 
-  const C = { bg:"#FAF8F4", card:"#FFF", pri:"#2F8576", priL:"#E6F0EC", acc:"#D85674", accBg:"#FBEEF1", txt:"#111111", mid:"#4A4A4A", light:"#8A8A8A", bdr:"#E8E2D9", danger:"#D94A4A", wh:"#FFF", warm:"#F5EFE8", peach:"#F2E5CE" };
-  const B = { border:"none", borderRadius:12, cursor:"pointer", fontWeight:600, fontFamily:"'Nunito',sans-serif", transition:"all .2s ease" };
   const pName = p => lang === "en" ? (p.nameEn || p.name_en || p.name || "") : (p.nameKo || p.name_ko || p.name || "");
   const pDesc = p => lang === "en" ? (p.descEn || "") : (p.descKo || "");
   const renderDesc = (text) => {
@@ -561,418 +769,987 @@ export default function NovoMarket() {
   const getOrderDate = o => { if (o.createdAt?.toDate) return o.createdAt.toDate().toLocaleDateString("en-US"); if (o.createdAt) return new Date(o.createdAt).toLocaleDateString("en-US"); return ""; };
   const resetAll = () => { setSelProd(null); setSelVariant(null); setStep(0); setEditingOrder(null); setPayingOrder(null); setAddingToOrder(null); setPayMethod(null); setPayId(""); setStockError(null); setDeliveryMethod("delivery"); };
 
-  /* ─── Payment Screen (shared between new order + resume from Orders) ─── */
+  /* ─── Navigation ─── */
+  const goPage = pg => {
+    setPage(pg);
+    resetAll();
+    if (pg !== "shop") setSearch(""); // a search term belongs to the product list, not to cart/orders/home
+    listScroll.current = 0;
+    window.scrollTo(0, 0);
+  };
+  const toFilter = k => { setFilter(k); setBrandFilter("all"); setSearch(""); setShowSold(false); goPage("shop"); };
+  const toBrand = k => { setFilter("all"); setBrandFilter(k); setSearch(""); setShowSold(false); goPage("shop"); };
+  const openDetail = p => {
+    listScroll.current = window.scrollY;
+    setSelProd(p.id);
+    setSelVariant(null); // the customer picks the flavor/size; nothing is chosen for them
+    setDescOpen(false);
+  };
+  const closeDetail = () => { setSelProd(null); setSelVariant(null); };
+  const focusSearch = () => setTimeout(() => { const el = document.getElementById("nv-search"); if (el) el.focus(); }, 60);
+  const openSearch = () => {
+    // While adding items to an existing order, stay in that mode and use its own search box
+    if (addingToOrder) { window.scrollTo(0, 0); focusSearch(); return; }
+    setFilter("all"); setBrandFilter("all"); goPage("shop"); focusSearch();
+  };
+  const copy = txt => { try { if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {}); } catch (e) { /* clipboard not allowed */ } setToast(t.copied); };
+  const pName2 = p => (lang === "en" ? p.nameKo : p.nameEn);
+  const safeTags = p => (p.tags || []).map(x => x.label).filter(l => SAFE_TAGS.includes(l));
+
+  /* ─── Layout ─── */
+  const pad = wide ? 32 : 16;
+  const wrap = wide ? { maxWidth: 1200, margin: "0 auto", padding: `0 ${pad}px`, boxSizing: "border-box" } : { padding: `0 ${pad}px`, boxSizing: "border-box" };
+  const narrow = wide ? { maxWidth: 600, margin: "0 auto", padding: `0 ${pad}px`, boxSizing: "border-box" } : wrap;
+  const bleed = wide ? {} : { margin: `0 -${pad}px`, padding: `0 ${pad}px`, scrollPaddingLeft: pad, scrollPaddingRight: pad };
+
+  const topBar = (title, onBack, right) => (
+    <div style={{ display: "flex", alignItems: "center", gap: 12, padding: wide ? "32px 0 24px" : "14px 0 18px" }}>
+      {onBack && roundBtn(I.back, onBack, t.back)}
+      {title ? <h1 style={{ ...H1, fontSize: wide ? 30 : 23, flex: 1 }}>{title}</h1> : <span style={{ flex: 1 }} />}
+      {right}
+    </div>
+  );
+  const langPill = (
+    <button type="button" onClick={() => setLang(lang === "ko" ? "en" : "ko")} aria-label={t.langName}
+      style={{ ...PILL, fontSize: 12.5, fontWeight: 700, padding: "6px 11px", color: C.mid, boxShadow: `inset 0 0 0 1px ${C.line}` }}>{t.langBtn}</button>
+  );
+  const sectionHead = (title, onAll, sub) => (
+    <div style={{ display: "flex", flexDirection: wide ? "row" : "column", justifyContent: "space-between", alignItems: wide ? "flex-end" : "flex-start", gap: wide ? 16 : 6, margin: wide ? "80px 0 26px" : "48px 0 18px" }}>
+      <h2 style={{ ...H2, fontSize: wide ? 34 : 23, lineHeight: wide ? 1.18 : 1.3, letterSpacing: "-0.028em", maxWidth: wide ? 780 : "none" }}>
+        {title}{sub && <span style={{ color: C.mid }}> {sub}</span>}
+      </h2>
+      {onAll && <button type="button" style={{ ...B, display: "flex", alignItems: "center", gap: 1, fontSize: wide ? 15 : 14, fontWeight: 500, color: C.pri, padding: "6px 0", whiteSpace: "nowrap", flexShrink: 0 }} onClick={onAll}>{t.seeAll}<Ico size={15}>{I.next}</Ico></button>}
+    </div>
+  );
+  const chipRow = (list, cur, onPick) => (
+    <div className="nv-scroll" role="tablist" style={{ display: "flex", gap: 6, overflowX: "auto", flexWrap: wide ? "wrap" : "nowrap", ...bleed }}>
+      {list.map(f => { const on = cur === f.k;
+        return <button type="button" key={f.k} role="tab" aria-selected={on} onClick={() => onPick(f.k)}
+          style={{ ...PILL, fontSize: 13.5, padding: "9px 14px", fontWeight: on ? 700 : 500, background: on ? C.pri : C.fill, color: on ? C.wh : C.txt }}>
+          {f.label} <span style={{ fontWeight: 500, opacity: 0.75 }}>{f.n}</span>
+        </button>; })}
+    </div>
+  );
+  const tagChip = (label, onPhoto) => (
+    <span key={label} style={{ fontSize: 11, fontWeight: 700, lineHeight: 1, padding: "5px 8px 4px", borderRadius: 999, ...(onPhoto ? GLASS : { background: C.priL }), color: C.priD, whiteSpace: "nowrap" }}>{t.tagName(label)}</span>
+  );
+  const photo = (p, { dim, radius = 18 } = {}) => {
+    const m = picOf(p);
+    return (
+      <span style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center", width: "100%", aspectRatio: "1 / 1", borderRadius: radius, overflow: "hidden", background: C.fill }}>
+        {m ? <LazyImg src={m.url} dim={dim} style={{ position: "absolute", inset: 0 }} />
+          : <span aria-hidden="true" style={{ textAlign: "center", color: C.mid, opacity: dim ? 0.5 : 1, padding: 8 }}>
+              {p.image ? <span style={{ display: "block", fontSize: 44 }}>{p.image}</span> : <span style={{ display: "block", fontFamily: FD, fontSize: 15, fontWeight: 800, wordBreak: "keep-all" }}>{brandShort(p.brand)}</span>}
+              <span style={{ display: "block", fontSize: 11.5, marginTop: 5 }}>{t.noPhoto}</span>
+            </span>}
+      </span>
+    );
+  };
+
+  /* Product card: safe-food tags on the photo; brand, name, price and bulk price below */
+  const prodCard = p => {
+    const so = soldOf(p);
+    const n = productQty(p.id, cart);
+    const price = priceOf(p);
+    const pct = p.sale && p.price > 0 && price > 0 && price < p.price ? Math.round((1 - price / p.price) * 100) : 0;
+    const b0 = p.mixMatch ? bundlePrices(p)[0] : null;
+    const bt = bestTier(p);
+    const bulkTxt = b0 && !b0.plus ? t.cardFrom(b0.qty, fmt(b0.total)) : bt ? t.bulkLine(bt.qty, fmt(bt.price)) : null;
+    const tags = safeTags(p);
+    const quick = () => (hasVars(p) || !price ? openDetail(p) : addToCart(p));
+    return (
+      <div key={p.id} style={{ minWidth: 0 }}>
+        <div style={{ position: "relative" }}>
+          <button type="button" onClick={() => openDetail(p)} aria-label={pName(p)} style={{ ...B, display: "block", width: "100%" }}>{photo(p, { dim: so, radius: wide ? 22 : 18 })}</button>
+          {so ? <span style={{ position: "absolute", left: 8, top: 8, fontSize: 11.5, fontWeight: 700, color: C.wh, background: "rgba(29,29,31,.72)", borderRadius: 999, padding: "5px 9px" }}>{t.sold}</span>
+            : tags.length > 0 && <span style={{ position: "absolute", left: 8, top: 8, right: 8, display: "flex", gap: 4, flexWrap: "wrap", pointerEvents: "none" }}>{tags.slice(0, 2).map(g => tagChip(g, true))}</span>}
+          {!so && (
+            <button type="button" onClick={quick} aria-label={`${pName(p)} ${t.add}`}
+              style={{ ...B, ...(n ? { background: C.pri } : GLASS), position: "absolute", right: 8, bottom: 8, width: 38, height: 38, borderRadius: 19, color: n ? C.wh : C.ink, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: n ? "none" : "0 1px 3px rgba(0,0,0,.08)" }}>
+              {n ? <span style={{ ...NUM, fontSize: 13 }}>{n}</span> : <Ico size={18}>{I.bag}</Ico>}
+            </button>
+          )}
+        </div>
+        <button type="button" onClick={() => openDetail(p)} style={{ ...B, display: "block", width: "100%", fontWeight: 400, marginTop: 10, opacity: so ? 0.55 : 1 }}>
+          {p.brand && <span style={{ display: "block", fontSize: 12.5, color: C.mid }}>{p.brand}</span>}
+          <span style={{ ...CLAMP2, fontSize: wide ? 15 : 14.5, fontWeight: 500, lineHeight: 1.42, marginTop: 2, color: C.ink }}>{pName(p)}</span>
+          <span style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "0 6px", marginTop: 6 }}>
+            <span style={{ ...NUM, fontSize: 16.5, color: pct ? C.sale : C.ink }}>{price ? fmt(price) : t.askPrice}</span>
+            {pct > 0 && <><span style={{ fontSize: 12.5, color: C.light, textDecoration: "line-through" }}>{fmt(p.price)}</span><span style={{ fontSize: 12.5, fontWeight: 700, color: C.sale }}>{pct}%</span></>}
+          </span>
+          {bulkTxt && <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, color: C.priD, marginTop: 4 }}>{bulkTxt}</span>}
+        </button>
+      </div>
+    );
+  };
+  const cardGrid = list => <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: wide ? "40px 20px" : "28px 12px" }}>{list.map(prodCard)}</div>;
+
+  const askRow = (
+    <a href={`https://instagram.com/${INSTA}`} target="_blank" rel="noreferrer" style={{ ...CARD, display: "flex", alignItems: "center", gap: 12, padding: "14px 14px 14px 16px", textDecoration: "none", color: C.ink }}>
+      <span style={{ width: 44, height: 44, borderRadius: 14, background: C.tints[2], display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, fontSize: 21 }} aria-hidden="true">💬</span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ display: "block", fontSize: 15, fontWeight: 700 }}>{t.ask}</span>
+        <span style={{ display: "block", fontSize: 13, color: C.mid, marginTop: 3 }}>@{INSTA}</span>
+      </span>
+      <span style={{ ...PILL, color: C.pri, boxShadow: `inset 0 0 0 1.5px ${C.pri}` }}>{t.dm}</span>
+    </a>
+  );
+  const policyLink = <button type="button" onClick={() => setShowCancelPolicy(true)} style={{ ...B, fontSize: 13.5, fontWeight: 500, color: C.mid, textDecoration: "underline", textUnderlineOffset: 3 }}>{t.cancelPolicy}</button>;
+
+  /* Ordering steps: a real sequence, so the steps are numbered */
+  const howBox = horiz => (
+    <div style={{ background: C.priL, borderRadius: 28, padding: horiz ? "36px 40px 38px" : "24px 20px 10px" }}>
+      <h2 style={{ ...H2, fontSize: horiz ? 24 : 18, marginBottom: horiz ? 26 : 16 }}>{t.howTitle}</h2>
+      <ol style={{ listStyle: "none", margin: 0, padding: 0, display: horiz ? "grid" : "block", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 28 }}>
+        {t.how.map(([a, b], i) => {
+          const dot = <span style={{ ...NUM, width: 28, height: 28, borderRadius: 14, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, background: C.pri, color: C.wh }}>{i + 1}</span>;
+          return <li key={i} style={horiz ? { minWidth: 0 } : { display: "flex", gap: 12 }}>
+            {dot}
+            <span style={horiz ? { display: "block" } : { minWidth: 0, paddingTop: 4, paddingBottom: 14 }}>
+              <span style={{ display: "block", fontSize: horiz ? 15.5 : 14.5, fontWeight: 700, marginTop: horiz ? 12 : 0 }}>{a}</span>
+              <span style={{ display: "block", fontSize: horiz ? 14 : 13.5, color: C.mid, marginTop: horiz ? 4 : 3, lineHeight: 1.55 }}>{b}</span>
+            </span>
+          </li>;
+        })}
+      </ol>
+    </div>
+  );
+
+  /* ─── Header ─── */
+  const tabKey = selProd || addingToOrder ? null : page === "shop" ? (brandFilter !== "all" ? "brands" : filter) : page;
+  const tabs = [
+    ["home", t.tHome, () => goPage("home")],
+    ["all", t.allProducts, () => toFilter("all")],
+    ...filters.filter(f => f.k.startsWith("c:")).map(f => [f.k, f.label, () => toFilter(f.k)]),
+    ...(filters.some(f => f.k === "bulk") ? [["bulk", t.fBulk, () => toFilter("bulk")]] : []),
+    ["brands", t.tBrands, () => goPage("brands")],
+    ["history", t.history, () => goPage("history")],
+  ];
+  const iconBtn = (icon, onClick, label, badge) => (
+    <button type="button" onClick={onClick} aria-label={label} style={{ ...B, position: "relative", width: 42, height: 42, display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <Ico size={23}>{icon}</Ico>
+      {badge > 0 && <span style={{ ...NUM, position: "absolute", top: 3, right: 0, minWidth: 18, height: 18, padding: "0 4px", boxSizing: "border-box", borderRadius: 9, background: C.pri, color: C.wh, fontSize: 10.5, display: "flex", alignItems: "center", justifyContent: "center" }}>{badge}</span>}
+    </button>
+  );
+  const logoMark = (size = 36) => (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+      <span style={{ width: size, height: size, borderRadius: size / 2, overflow: "hidden", background: C.wh, flexShrink: 0, display: "block", boxShadow: `0 0 0 1px ${C.line}` }}>
+        <img src={NOVO_LOGO} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", transform: "scale(1.5) translateY(3%)" }} />
+      </span>
+      <span style={{ fontFamily: FD, fontSize: size >= 40 ? 19 : 17, fontWeight: 800, color: C.ink, letterSpacing: "0.01em" }}>NOVO MARKET</span>
+    </span>
+  );
+  const searchField = live => (
+    <label style={{ display: "flex", alignItems: "center", gap: 10, background: "rgba(118,118,128,.1)", borderRadius: 999, padding: "0 16px", height: 44, color: C.mid, flex: 1, minWidth: 0 }}>
+      <Ico size={19}>{I.search}</Ico>
+      {live ? <input key="live" id="nv-search" value={search} onChange={e => setSearch(e.target.value)} placeholder={t.search} aria-label={t.search}
+          style={{ border: "none", outline: "none", flex: 1, minWidth: 0, fontSize: 16, fontFamily: FT, background: "transparent", color: C.ink }} />
+        : <input key="ro" readOnly value={search} onFocus={openSearch} onClick={openSearch} placeholder={t.search} aria-label={t.search}
+          style={{ border: "none", outline: "none", flex: 1, minWidth: 0, fontSize: 15, fontFamily: FT, background: "transparent", color: C.ink, cursor: "pointer" }} />}
+      {live && search && <button type="button" style={{ ...B, color: C.mid }} onClick={() => setSearch("")} aria-label={t.remove}><Ico size={18}>{I.x}</Ico></button>}
+    </label>
+  );
+  const tabBtn = ([k, label, act]) => { const on = tabKey === k;
+    return <button type="button" key={k} onClick={act} aria-current={on ? "page" : undefined}
+      style={{ ...B, fontSize: wide ? 14.5 : 15, fontWeight: on ? 600 : 500, color: on ? C.ink : C.mid, padding: wide ? "14px 0 12px" : "11px 0 10px", borderBottom: `2px solid ${on ? C.pri : "transparent"}`, whiteSpace: "nowrap", flexShrink: 0 }}>{label}</button>; };
+  const headerSearchLive = page === "shop" && !selProd && !addingToOrder;
+  const header = (
+    <>
+      <div style={{ background: C.fill, color: C.txt, textAlign: "center", fontSize: 12.5, fontWeight: 500, padding: "9px 12px" }}>{t.annc}</div>
+      <header style={{ position: "sticky", top: 0, zIndex: 15, ...GLASS, borderBottom: "1px solid rgba(0,0,0,.07)" }}>
+        {wide ? (
+          <div style={wrap}>
+            <div style={{ display: "flex", alignItems: "center", gap: 28, padding: "16px 0 6px" }}>
+              <button type="button" onClick={() => goPage("home")} style={B} aria-label="NOVO MARKET">{logoMark(42)}</button>
+              <div style={{ flex: 1, maxWidth: 460, display: "flex" }}>{searchField(headerSearchLive)}</div>
+              <span style={{ flex: 1 }} />
+              {langPill}
+              {iconBtn(I.receipt, () => goPage("history"), t.history)}
+              {iconBtn(I.bag, () => goPage("cart"), t.cart, cartN)}
+            </div>
+            <nav aria-label={t.nShop} style={{ display: "flex", gap: 30 }}>{tabs.map(tabBtn)}</nav>
+          </div>
+        ) : (
+          <>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, padding: "9px 8px 3px 16px" }}>
+              <button type="button" onClick={() => goPage("home")} style={B} aria-label="NOVO MARKET">{logoMark(34)}</button>
+              <span style={{ flex: 1 }} />
+              {langPill}
+              {iconBtn(I.search, openSearch, t.search)}
+              {iconBtn(I.bag, () => goPage("cart"), t.cart, cartN)}
+            </div>
+            <nav className="nv-scroll" aria-label={t.nShop} style={{ display: "flex", gap: 22, overflowX: "auto", padding: "0 16px" }}>{tabs.map(tabBtn)}</nav>
+          </>
+        )}
+      </header>
+    </>
+  );
+
+  /* ─── Home ─── */
+  const photoProds = activeProducts.filter(p => hasPic(p) && !soldOf(p));
+  const bulkProds = activeProducts.filter(p => bestTier(p)).sort((a, b) => soldOf(a) - soldOf(b) || hasPic(b) - hasPic(a));
+  const renderHome = () => {
+    const bulkPick = bulkProds.filter(p => !soldOf(p) && hasPic(p)).sort((a, b) => bestTier(b).off - bestTier(a).off)[0];
+    const bulkPickTier = bulkPick && bestTier(bulkPick);
+    // Banner: outer corner R; the photo sits g in from the edge with corner R − g (same center)
+    const slides = [
+      { bg: C.tints[1], title: t.s1, s: t.s1s, cta: t.s1c, act: () => toFilter("all"), img: photoProds[0] },
+      { bg: C.tints[0], title: t.s2, s: t.s2s, cta: t.s2c, act: () => toFilter("all"), img: photoProds[3] || photoProds[1] },
+      { bg: C.tints[2], title: t.s3, s: bulkPick ? t.s3s(pName(bulkPick), bulkPickTier.qty, fmt(bulkPickTier.price)) : t.bulkSub, cta: t.s3c, act: () => toFilter("bulk"), img: bulkPick || photoProds[2], tag: bulkPick && t.bulkLine(bulkPickTier.qty, fmt(bulkPickTier.price)) },
+    ];
+    const goSlide = i => { const el = heroRef.current; if (el) el.scrollTo({ left: i * el.clientWidth, behavior: reduceMotion() ? "auto" : "smooth" }); };
+    const heroR = wide ? 36 : 28, heroG = wide ? 20 : 14, heroH = wide ? 420 : 300;
+    const imgW = wide ? heroH - heroG * 2 : Math.min(140, Math.round((vw - 32) * 0.38));
+    const hero = (
+      <section aria-roledescription="carousel" aria-label={t.annc} style={{ ...wrap, paddingTop: wide ? 28 : 12 }}>
+        <div ref={heroRef} className="nv-scroll" onScroll={e => setSlide(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}
+          style={{ display: "flex", overflowX: "auto", scrollSnapType: "x mandatory", borderRadius: heroR }}>
+          {slides.map((s, i) => (
+            <div key={i} aria-roledescription="slide" aria-label={t.slideOf(i + 1, slides.length)}
+              style={{ flex: "0 0 100%", scrollSnapAlign: "start", position: "relative", overflow: "hidden", background: s.bg, height: heroH, padding: wide ? "72px 64px" : "28px 24px", boxSizing: "border-box" }}>
+              <div style={{ position: "relative", zIndex: 1, maxWidth: wide ? 600 : "100%" }}>
+                <div style={{ ...TIGHT, fontSize: wide ? 52 : 26, lineHeight: wide ? 1.1 : 1.24, letterSpacing: "-0.032em", color: C.ink }}>{s.title[0]}<br />{s.title[1]}</div>
+                <div style={{ fontSize: wide ? 19 : 15, color: C.mid, marginTop: wide ? 18 : 10, lineHeight: 1.45, letterSpacing: "-0.01em", maxWidth: wide ? 520 : "none" }}>{s.s}</div>
+                <button type="button" onClick={s.act} style={{ ...PILL, fontSize: wide ? 16 : 14.5, fontWeight: 600, padding: wide ? "14px 26px" : "11px 19px", marginTop: wide ? 32 : 20, background: C.pri, color: C.wh }}>{s.cta}</button>
+              </div>
+              {s.img && (
+                <span style={{ position: "absolute", right: heroG, bottom: heroG, width: imgW, height: imgW, borderRadius: heroR - heroG, overflow: "hidden", background: C.wh }}>
+                  <img src={picOf(s.img).url} alt="" aria-hidden="true" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                  {s.tag && <span style={{ position: "absolute", left: 10, bottom: 10, right: 10, textAlign: "center", fontSize: wide ? 14 : 11.5, fontWeight: 700, color: C.sale, ...GLASS, borderRadius: 999, padding: wide ? "9px 10px" : "6px 8px" }}>{s.tag}</span>}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+        <div style={{ display: "flex", justifyContent: "center", marginTop: wide ? 16 : 12 }}>
+          <div style={{ display: "inline-flex", padding: "0 6px", borderRadius: 999, background: C.fill }}>
+            {slides.map((_, i) => (
+              <button type="button" key={i} onClick={() => goSlide(i)} aria-label={t.slideOf(i + 1, slides.length)} aria-current={slide === i ? "true" : undefined} style={{ ...B, width: 22, height: 26, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <span style={{ display: "block", width: slide === i ? 20 : 7, height: 7, borderRadius: 4, background: slide === i ? C.ink : "rgba(0,0,0,.2)", transition: "width .3s cubic-bezier(.2,.8,.2,1)" }} />
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+    );
+
+    // Four big category tiles: light food color + a real product photo (photo corner = tile corner − gap)
+    const usedPics = new Set(slides.map(x => x.img && x.img.id));
+    const catPhoto = test => {
+      const p = activeProducts.find(x => test(x) && !soldOf(x) && hasPic(x) && !usedPics.has(x.id)) || activeProducts.find(x => test(x) && hasPic(x));
+      if (p) usedPics.add(p.id);
+      return p;
+    };
+    const bulkN = (filters.find(f => f.k === "bulk") || {}).n || bulkProds.length;
+    const bigCats = [
+      ...filters.filter(f => f.k.startsWith("c:")).slice(0, 2).map(f => ({ k: f.k, label: f.label, sub: t.nItems(f.n), act: () => toFilter(f.k), img: catPhoto(f.test) })),
+      ...(filters.some(f => f.k === "bulk") ? [{ k: "bulk", label: t.fBulk, sub: t.nItems(bulkN), act: () => toFilter("bulk"), img: catPhoto(testOf("bulk")) }] : []),
+      { k: "brands", label: t.tBrands, sub: t.nBrands(brandList.length), act: () => goPage("brands"), img: catPhoto(p => brandList.slice(0, 4).some(b => brandKey(p.brand) === b.key)) },
+    ];
+    const catR = wide ? 26 : 22, catG = wide ? 14 : 10;
+    const homeChips = filters.filter(f => f.k === "all" || f.k.startsWith("c:") || f.k.startsWith("t:")).slice(0, 7);
+    const homePick = activeProducts.filter(p => testOf(homeFilter)(p) && !soldOf(p)).sort((a, b) => hasPic(b) - hasPic(a)).slice(0, wide ? cols * 2 : 6);
+    const scrollHow = () => { const el = document.getElementById("nv-how"); if (el) el.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth" }); };
+    return (
+      <div>
+        {!wide && <div style={{ ...wrap, paddingTop: 12, display: "flex" }}>{searchField(false)}</div>}
+        {hero}
+        <div style={{ ...wrap, marginTop: wide ? 28 : 16 }}>
+          <nav aria-label={t.nShop} style={{ display: "grid", gridTemplateColumns: wide ? "repeat(4, minmax(0, 1fr))" : "1fr 1fr", gap: wide ? 16 : 10 }}>
+            {bigCats.map((c, i) => (
+              <button type="button" key={c.k} onClick={c.act} className="nv-lift"
+                style={{ ...B, position: "relative", overflow: "hidden", background: C.tints[i % 4], borderRadius: catR, height: wide ? 140 : 108, padding: wide ? "22px 22px" : "16px 16px", fontWeight: 400, boxSizing: "border-box", display: "block", width: "100%" }}>
+                <span style={{ display: "block", ...TIGHT, fontSize: wide ? 21 : 17.5, color: C.ink }}>{c.label}</span>
+                <span style={{ display: "block", fontSize: 12.5, color: C.mid, marginTop: 4 }}>{c.sub}</span>
+                {c.img && <span style={{ position: "absolute", right: catG, bottom: catG, width: wide ? 88 : 58, height: wide ? 88 : 58, borderRadius: catR - catG, overflow: "hidden", background: C.wh }}>
+                  <img src={picOf(c.img).url} alt="" aria-hidden="true" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                </span>}
+              </button>
+            ))}
+          </nav>
+          {/* Before you order: pickup, shipping, payment. Irvine delivery is not announced on the public page */}
+          <div role="group" aria-label={t.dvLabel} style={{ marginTop: wide ? 14 : 10, background: C.fill, borderRadius: catR, display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", padding: wide ? "22px 0" : "16px 0" }}>
+            {t.dv.map(([ic, a, b], i) => (
+              <div key={i} style={{ padding: wide ? "0 24px" : "0 6px", borderLeft: i ? "1px solid rgba(0,0,0,.08)" : "none", textAlign: wide ? "left" : "center", display: wide ? "flex" : "block", alignItems: "center", gap: 14 }}>
+                <span aria-hidden="true" style={{ width: wide ? 44 : 36, height: wide ? 44 : 36, borderRadius: 999, background: C.wh, color: C.pri, display: "flex", alignItems: "center", justifyContent: "center", margin: wide ? 0 : "0 auto", flexShrink: 0 }}><Ico size={wide ? 22 : 19} sw={1.7}>{I[ic]}</Ico></span>
+                <span style={{ display: "block", marginTop: wide ? 0 : 8 }}>
+                  <span style={{ display: "block", fontSize: wide ? 15 : 13, fontWeight: 600, color: C.ink, letterSpacing: "-0.01em" }}>{a}</span>
+                  <span style={{ display: "block", fontSize: wide ? 13.5 : 12, color: C.mid, marginTop: 2 }}>{b}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+          <button type="button" onClick={scrollHow} style={{ ...B, display: "flex", alignItems: "center", justifyContent: "center", gap: 2, width: "100%", fontSize: 13.5, fontWeight: 600, color: C.pri, padding: "12px 0 0" }}>{t.newRow}<Ico size={15}>{I.next}</Ico></button>
+
+          {sectionHead(t.pickTitle, () => toFilter(homeFilter), t.pickSub)}
+          {chipRow(homeChips, homeFilter, setHomeFilter)}
+          <div style={{ height: wide ? 24 : 18 }} />
+          {cardGrid(homePick)}
+          <div style={{ textAlign: "center", marginTop: wide ? 36 : 26 }}>
+            <button type="button" onClick={() => toFilter(homeFilter)} style={{ ...BTN_LINE, width: wide ? "auto" : "100%", padding: wide ? "15px 44px" : "14px 22px", fontSize: 15 }}>{t.more}</button>
+          </div>
+        </div>
+
+        {bulkProds.length > 0 && (
+          <div style={{ background: C.fill, marginTop: wide ? 64 : 44, padding: wide ? "4px 0 48px" : "2px 0 28px" }}>
+            <div style={wrap}>
+              {sectionHead(t.bulkHead, () => toFilter("bulk"), t.bulkSub)}
+              <div className="nv-scroll" style={wide ? { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12 } : { display: "flex", gap: 10, overflowX: "auto", scrollSnapType: "x mandatory", ...bleed }}>
+                {bulkProds.slice(0, wide ? 6 : 8).map(bulkCard)}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div style={wrap}>
+          {sectionHead(t.brandsHead, () => goPage("brands"), t.brandsSub(brandList.length))}
+          <div className="nv-scroll" style={wide ? { display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 10 } : { display: "flex", gap: 10, overflowX: "auto", scrollSnapType: "x mandatory", ...bleed }}>
+            {brandList.slice(0, 10).map(b => brandCard(b))}
+          </div>
+          <div id="nv-how" style={{ marginTop: wide ? 64 : 40, scrollMarginTop: wide ? 130 : 100 }}>{howBox(wide)}</div>
+          <div style={{ marginTop: 12, maxWidth: wide ? 520 : "none" }}>{askRow}</div>
+        </div>
+      </div>
+    );
+  };
+
+  /* Bulk deals: per-item price at each quantity, side by side */
+  const ladder = p => {
+    const steps = [{ qty: 1, price: basePrice(p) }, ...p.tiered.map(x => ({ qty: Number(x.qty), price: Number(x.price) })).sort((a, b) => a.qty - b.qty)];
+    return (
+      <span style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 8 }}>
+        {steps.map((s, i) => { const last = i === steps.length - 1;
+          return <span key={i} style={{ display: "inline-flex", alignItems: "baseline", gap: 5, fontSize: 12, padding: "5px 10px", borderRadius: 999, background: last ? C.priL : C.fill, color: last ? C.priD : C.mid, whiteSpace: "nowrap" }}>
+            {i === 0 ? t.qty1 : t.qtyFrom(s.qty)}<span style={{ ...NUM, fontSize: 13, color: last ? C.priD : C.ink }}>{fmt(s.price)}</span>
+          </span>; })}
+      </span>
+    );
+  };
+  const bulkCard = p => { const so = soldOf(p);
+    return (
+      <button type="button" key={p.id} onClick={() => openDetail(p)} style={{ ...B, background: C.wh, borderRadius: 24, display: "flex", alignItems: "center", gap: 14, padding: 14, fontWeight: 400, minWidth: wide ? 0 : 290, flex: wide ? "none" : "0 0 290px", boxSizing: "border-box", scrollSnapAlign: "start" }}>
+        {thumb(p, 76, 10, so)}
+        <span style={{ flex: 1, minWidth: 0 }}>
+          {p.brand && <span style={{ display: "block", fontSize: 12, color: C.mid }}>{p.brand}</span>}
+          <span style={{ display: "block", fontSize: 14.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", marginTop: 1 }}>{pName(p)}{so ? ` (${t.sold})` : ""}</span>
+          {ladder(p)}
+        </span>
+      </button>
+    );
+  };
+  const brandCard = (b, inGrid) => {
+    const ps = activeProducts.filter(p => brandKey(p.brand) === b.key);
+    const row = wide || inGrid;
+    return (
+      <button type="button" key={b.key} onClick={() => toBrand(b.key)}
+        style={{ ...B, background: C.fill, borderRadius: 22, display: "flex", flexDirection: row ? "row" : "column", alignItems: row ? "center" : "flex-start", gap: 10, padding: 10, fontWeight: 400, minWidth: 0, flex: row ? "none" : "0 0 128px", boxSizing: "border-box", scrollSnapAlign: "start" }}>
+        {thumb(ps.find(hasPic) || ps[0], row ? 52 : 108, 12, false, C.wh)}
+        <span style={{ minWidth: 0, width: "100%" }}>
+          <span style={{ display: "block", fontSize: 14, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.name}</span>
+          <span style={{ display: "block", fontSize: 12.5, color: C.mid, marginTop: 2 }}>{t.brandN(b.n)}</span>
+        </span>
+      </button>
+    );
+  };
+  const footer = (
+    <footer style={{ background: C.fill, marginTop: wide ? 80 : 48, padding: wide ? "44px 0 52px" : `30px ${pad}px 34px`, fontSize: 13.5, color: C.mid, lineHeight: 1.8 }}>
+      <div style={wide ? { ...wrap, display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 32 } : {}}>
+        <div style={{ marginBottom: 14 }}>{logoMark(wide ? 42 : 34)}<div style={{ marginTop: 10 }}>{t.annc}</div></div>
+        <div>
+          <div><strong style={{ color: C.ink }}>{t.footPickup}</strong></div>
+          <div>{t.bpAddr}</div>
+          <div>{t.bpHours}</div>
+        </div>
+        <div style={{ marginTop: wide ? 0 : 12 }}>
+          <div><strong style={{ color: C.ink }}>{t.footPay}</strong></div>
+          <div>{t.footPayV}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 16px", marginTop: 8 }}>
+            <a href={`https://instagram.com/${INSTA}`} target="_blank" rel="noreferrer" style={{ color: C.pri, fontWeight: 700, textDecoration: "none" }}>Instagram @{INSTA}</a>
+            {policyLink}
+          </div>
+        </div>
+      </div>
+    </footer>
+  );
+
+  /* ─── Shop ─── */
+  const renderShop = () => {
+    const inStock = filtered.filter(p => !soldOf(p)), soldOut = filtered.filter(p => soldOf(p));
+    return (
+      <div style={wrap}>
+        <div style={{ height: wide ? 28 : 14 }} />
+        {!wide && <div style={{ display: "flex", marginBottom: 12 }}>{searchField(true)}</div>}
+        {chipRow(filters, filter, setFilter)}
+        <div className="nv-scroll" style={{ display: "flex", gap: 6, overflowX: "auto", flexWrap: wide ? "wrap" : "nowrap", marginTop: 10, ...bleed }}>
+          {[{ key: "all", name: t.allBrand }, ...brandList].map(b => { const on = brandFilter === b.key;
+            return <button type="button" key={b.key} onClick={() => setBrandFilter(b.key)} aria-pressed={on} style={{ ...PILL, fontSize: 12.5, padding: "6px 12px", fontWeight: on ? 700 : 500, background: on ? C.priL : C.wh, color: on ? C.priD : C.mid, boxShadow: `inset 0 0 0 1px ${on ? C.priM : C.line}` }}>{b.name}</button>; })}
+        </div>
+        <div style={{ fontSize: 13, color: C.mid, margin: "20px 0 14px" }}>{t.count(filtered.length)}</div>
+        {filtered.length === 0 ? (
+          <div style={{ textAlign: "center", padding: "56px 0" }}>
+            <div style={{ ...H2, marginBottom: 16 }}>{t.noResult}</div>
+            <button type="button" style={{ ...BTN, display: "inline-block" }} onClick={() => { setFilter("all"); setBrandFilter("all"); setSearch(""); }}>{t.clear}</button>
+          </div>
+        ) : (
+          <>
+            {cardGrid(inStock)}
+            {soldOut.length > 0 && (
+              <div style={{ textAlign: "center", margin: "32px 0 22px" }}>
+                <button type="button" style={{ ...PILL, fontSize: 14, padding: "11px 18px", background: C.fill }} aria-expanded={showSold} onClick={() => setShowSold(!showSold)}>{showSold ? t.soldHide : t.soldShow(soldOut.length)}</button>
+              </div>
+            )}
+            {showSold && cardGrid(soldOut)}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  /* ─── Shop: adding to an existing order ─── */
+  const renderAdding = () => {
+    const list = activeProducts.filter(p => p.stock > 0 && basePrice(p) > 0 && (!search || [p.nameKo, p.nameEn, p.brand, ...(p.tags || []).map(x => x.label)].filter(Boolean).some(f => f.toLowerCase().includes(search.toLowerCase()))));
+    return (
+      <div style={wrap}>
+        {topBar(t.addMoreItems, () => goPage("history"))}
+        <div style={{ ...NOTE, marginBottom: 14 }}>{t.addingTo(addingToOrder.orderNum)}</div>
+        <div style={{ display: "flex", marginBottom: 20, maxWidth: wide ? 520 : "none" }}>{searchField(true)}</div>
+        <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: wide ? "36px 20px" : "26px 12px" }}>
+          {list.map(p => (
+            <div key={p.id} style={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
+              {photo(p, { radius: wide ? 22 : 18 })}
+              {p.brand && <span style={{ fontSize: 12.5, color: C.mid, marginTop: 10 }}>{p.brand}</span>}
+              <span style={{ ...CLAMP2, fontSize: 14.5, fontWeight: 500, lineHeight: 1.42, marginTop: 2 }}>{pName(p)}</span>
+              <span style={{ ...NUM, fontSize: 16, marginTop: 6 }}>{fmt(basePrice(p))}</span>
+              <button type="button" onClick={() => handleAddToOrder(addingToOrder, p)} style={{ ...PILL, marginTop: 10, background: C.pri, color: C.wh, fontWeight: 700, padding: "10px 14px", display: "flex", alignItems: "center", justifyContent: "center", gap: 4 }}><Ico size={15} sw={2.2}>{I.plus}</Ico>{t.add}</button>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  /* ─── Brands ─── */
+  const renderBrands = () => (
+    <div style={wrap}>
+      <h1 style={{ ...H1, fontSize: wide ? 30 : 23, margin: wide ? "34px 0 6px" : "20px 0 4px" }}>{t.tBrands}</h1>
+      <p style={{ fontSize: 15, color: C.mid, margin: "0 0 20px" }}>{t.brandsSub(brandList.length)}</p>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${wide ? 4 : 2}, minmax(0, 1fr))`, gap: 10 }}>{brandList.map(b => brandCard(b, true))}</div>
+    </div>
+  );
+
+  /* ─── Product detail ─── */
+  const renderDetail = () => {
+    const p = activeProducts.find(x => x.id === selProd); if (!p) return null;
+    const nm = pName(p); const dc = pDesc(p); const bp = basePrice(p); const sv = pickVariant(p, selVariant);
+    const mix = p.mixMatch && p.variants && p.variants.length > 0; const tq = selectedTierQty(p, cart, sv?.label); const tp = tq > 0 ? unitPriceAt(p, sv?.label, tq) : bp;
+    const priced = priceOf(p) > 0;
+    const so = soldOf(p);
+    const tags = (p.tags || []).map(g => g.label).filter(Boolean);
+    const long = (dc || "").length > 180 || (dc || "").split("\n").length > 6;
+    const askBtn = <a href={`https://instagram.com/${INSTA}`} target="_blank" rel="noreferrer" style={{ ...BTN, display: "block", textDecoration: "none" }}>{t.askPriceBtn}</a>;
+
+    // Single product or one option: price, sale, stock
+    // Before an option is picked, show the product's starting price (same as the list card), not "ask for price"
+    const vp = sv ? Number(sv.price) : hasVars(p) ? priceOf(p) : bp; const origP = sv ? Number(sv.origPrice || p.price) : p.price; const isSale = sv ? (sv.origPrice && Number(sv.price) < Number(sv.origPrice)) : p.sale;
+    const salePct = isSale && origP > 0 && vp < origP ? Math.round((1 - vp / origP) * 100) : 0;
+    const stk = sv ? (sv.stock ?? p.stock) : hasVars(p) ? 0 : p.stock; // "N left" only for the chosen option
+    const cartId = sv ? `${p.id}__${sv.label}` : p.id; const ic2 = cart.find(c => c.id === cartId);
+    const needsVariant = hasVars(p) && !sv;
+    const isSoldOut = hasVars(p) ? (sv ? (sv.stock ?? 0) <= 0 : so) : (p.stock ?? 1) <= 0;
+    const buyRow = !priced ? askBtn
+      : isSoldOut ? <button type="button" disabled style={{ ...BTN, width: "100%", ...BTN_OFF }}>{t.sold}</button>
+      : <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          {ic2 && stepper(ic2.qty, () => updQty(cartId, -1), () => updQty(cartId, 1), { decOff: ic2.qty <= 1, labels: [t.dec, t.inc] })}
+          {ic2 ? <button type="button" onClick={() => goPage("cart")} style={{ ...BTN, flex: 1 }}>{t.viewCart}</button>
+            : <button type="button" onClick={() => { if (needsVariant) { setToast(t.pickOpt); return; } addToCart(p, sv); }}
+                style={{ ...BTN, flex: 1, display: "flex", justifyContent: needsVariant ? "center" : "space-between", gap: 10, ...(needsVariant ? BTN_OFF : {}) }}>
+                <span>{needsVariant ? t.pickOpt : t.addCart}</span>{!needsVariant && <span style={NUM}>{fmt(vp)}</span>}
+              </button>}
+        </div>;
+
+    // Mix-and-match: flavor steppers write straight to the cart
+    const mixTotal = mix ? productQty(p.id, cart) : 0;
+    const mixSum = mix ? cart.filter(c => (c.productId || c.id) === p.id).reduce((s2, l) => s2 + (Math.round(unitOf(l) * 100) * l.qty) / 100, 0) : 0;
+    const mixBar = !priced ? askBtn : (
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: "block", fontSize: 12.5, color: C.mid }}>{t.inCart}</span>
+          <span style={{ ...NUM, display: "block", fontSize: 18, marginTop: 2 }}>{t.qtyN(mixTotal)} · {fmt(mixSum)}</span>
+        </span>
+        <button type="button" disabled={!mixTotal} onClick={() => goPage("cart")} style={{ ...BTN, padding: "15px 24px", ...(mixTotal ? {} : BTN_OFF) }}>{t.viewCart}</button>
+      </div>
+    );
+    const bar = mix ? mixBar : buyRow;
+    const chipMix = <span style={{ fontSize: 11.5, fontWeight: 700, padding: "4px 9px", borderRadius: 999, background: C.tints[2], color: C.sale }}>{t.mixOk}</span>;
+
+    return (
+      <div style={wrap}>
+        {topBar(null, closeDetail, !wide && <span style={{ display: "flex", alignItems: "center", gap: 8 }}>{langPill}{roundBtn(I.bag, () => goPage("cart"), t.cart, cartN)}</span>)}
+        <div style={{ display: wide ? "grid" : "block", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 460px)", gap: 56, alignItems: "start" }}>
+          <div style={wide ? { position: "sticky", top: 130 } : {}}>
+            <Gallery key={p.id} media={p.media} name={nm} dim={so} t={t} fallback={
+              <span style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, color: C.mid }}>
+                {p.image ? <span style={{ fontSize: 80 }}>{p.image}</span> : <img src={NOVO_LOGO} alt="" style={{ width: 120, height: 120, objectFit: "contain", opacity: 0.5, mixBlendMode: "multiply" }} />}
+                <span style={{ fontFamily: FD, fontSize: 15, fontWeight: 800 }}>{brandShort(p.brand)}</span>
+                <span style={{ fontSize: 13 }}>{t.noPhoto}</span>
+              </span>} />
+          </div>
+          <div style={{ paddingTop: wide ? 4 : 22 }}>
+            {p.brand && <button type="button" onClick={() => toBrand(brandKey(p.brand))} style={{ ...B, display: "inline-flex", alignItems: "center", gap: 2, fontSize: 13.5, fontWeight: 600, color: C.mid }}>{p.brand}<Ico size={14}>{I.next}</Ico></button>}
+            <h1 style={{ ...H1, fontSize: wide ? 32 : 25, lineHeight: 1.3, marginTop: 6 }}>{nm}</h1>
+            {pName2(p) && pName2(p) !== nm && <div style={{ fontSize: 15, color: C.mid, marginTop: 4 }}>{pName2(p)}</div>}
+            {tags.length > 0 && <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>{tags.map(g => <span key={g} style={{ fontSize: 12.5, fontWeight: 700, padding: "6px 10px", borderRadius: 999, background: C.priL, color: C.priD }}>{t.tagName(g)}</span>)}</div>}
+
+            {!mix && <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "4px 10px", marginTop: 20 }}>
+              <span style={{ ...NUM, fontSize: priced ? 31 : 22, color: salePct ? C.sale : C.ink }}>{priced && vp > 0 ? fmt(vp) : t.askPrice}</span>
+              {salePct > 0 && <><span style={{ fontSize: 15, color: C.light, textDecoration: "line-through" }}>{fmt(origP)}</span><span style={{ fontSize: 15, fontWeight: 700, color: C.sale }}>{salePct}%</span></>}
+              {priced && stk > 0 && stk <= 10 && <span style={{ fontSize: 13, fontWeight: 700, color: C.danger }}>{t.left(stk)}</span>}
+            </div>}
+
+            {!mix && hasVars(p) && (
+              <div style={{ marginTop: 24 }}>
+                <div style={LBL}>{t.option}</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {p.variants.map((v, i) => { const on = sv?.label === v.label; const out = (v.stock ?? 0) <= 0;
+                    return <button type="button" key={i} disabled={out} aria-pressed={on} onClick={() => !out && setSelVariant(v)}
+                      style={{ ...PILL, fontSize: 14, padding: "11px 16px", background: on ? C.priL : C.wh, color: out ? C.light : on ? C.priD : C.ink, boxShadow: `inset 0 0 0 1.5px ${on ? C.pri : C.line}`, opacity: out ? 0.55 : 1, cursor: out ? "default" : "pointer" }}>
+                      {v.label}<span style={{ ...NUM, marginLeft: 6 }}>{out ? t.sold : fmt(Number(v.price))}</span>
+                    </button>; })}
+                </div>
+              </div>
+            )}
+
+            {!mix && priced && p.tiered && p.tiered.length > 0 && (() => {
+              const setQtyToTier = (q) => {
+                const hasVars = p.variants && p.variants.length > 0;
+                if (hasVars && !sv) { setToast(t.pickOpt); return; }
+                const avail = sv ? (sv.stock ?? p.stock) : p.stock;
+                if ((avail ?? 1) <= 0) { setToast(lang === "ko" ? "품절된 상품입니다" : "Out of stock"); return; }
+                const key = sv ? `${p.id}__${sv.label}` : p.id;
+                // mixMatch: other flavors already in the cart count toward the tier
+                const cap = Math.max(1, Math.min(fillQty(p, cart, sv?.label, q), avail || q));
+                setCart(prev => {
+                  const ex = prev.find(c => c.id === key);
+                  if (ex) return prev.map(c => c.id === key ? { ...c, qty: cap } : c);
+                  return [...prev, cartItemOf(p, sv, cap)];
+                });
+                setToast(`${cap}${t.ea} · ${t.added}`);
+              };
+              const cells = [
+                { q: 1, price: bp, on: tq > 0 && tq < Number(p.tiered[0].qty), label: t.qty1, pct: 0 },
+                ...p.tiered.map((tier, i) => ({ q: Number(tier.qty), price: Number(tier.price), on: tq >= Number(tier.qty) && (i === p.tiered.length - 1 || tq < Number(p.tiered[i + 1].qty)), label: t.qtyUp(tier.qty), pct: Math.round((1 - Number(tier.price) / bp) * 100) })),
+              ];
+              return (
+                <div style={{ marginTop: 24 }}>
+                  <div style={{ ...LBL, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>{t.bulkTitle}{p.mixMatch && chipMix}</div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    {cells.map((c, i) => (
+                      <button type="button" key={i} aria-pressed={c.on} onClick={() => setQtyToTier(c.q)}
+                        style={{ ...B, flex: 1, minWidth: 0, textAlign: "center", padding: "11px 4px 10px", borderRadius: 14, background: c.on ? C.priL : C.wh, color: c.on ? C.priD : C.ink, boxShadow: `inset 0 0 0 1.5px ${c.on ? C.pri : C.line}` }}>
+                        <span style={{ display: "block", fontSize: 12, fontWeight: 500, color: c.on ? C.priD : C.mid }}>{c.label}</span>
+                        <span style={{ ...NUM, display: "block", fontSize: 16, marginTop: 4 }}>{fmt(c.price)}</span>
+                        {c.pct > 0 && <span style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: C.sale, marginTop: 3 }}>-{c.pct}%</span>}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: tq > 0 ? C.priD : C.mid, fontWeight: tq > 0 ? 600 : 400, margin: "8px 2px 0" }}>{tq > 0 ? t.curPrice(fmt(tp)) : t.tierHint}</div>
+                </div>
+              );
+            })()}
+
+            {mix && priced && (() => {
+              const short = minShortfall(p, cart);
+              // Steppers write straight to the cart: 0 removes the flavor's line; going up is capped by the flavor's stock
+              const setFlavor = (r, next) => { const target = next > r.q ? Math.min(next, r.cap) : Math.max(next, 0); setCart(prev => withLineQty(prev, `${p.id}__${r.label}`, target, q => cartItemOf(p, r.variant, q))); };
+              return (
+                <div style={{ marginTop: 22 }}>
+                  <div style={{ ...LBL, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>{t.bundleTitle}{chipMix}</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {bundlePrices(p).map(b => { const on = b.plus ? mixTotal >= b.qty : mixTotal === b.qty;
+                      return <div key={b.qty} style={{ flex: "1 0 64px", textAlign: "center", padding: "10px 4px 9px", borderRadius: 14, background: on ? C.priL : C.wh, color: on ? C.priD : C.ink, boxShadow: `inset 0 0 0 1.5px ${on ? C.pri : C.line}` }}>
+                        <span style={{ display: "block", fontSize: 12, color: on ? C.priD : C.mid }}>{b.plus ? t.qtyUp(b.qty) : t.qtyN(b.qty)}</span>
+                        <span style={{ ...NUM, display: "block", fontSize: 15, marginTop: 4 }}>{b.plus ? fmt(b.unit) : fmt(b.total)}</span>
+                        {b.plus && <span style={{ display: "block", fontSize: 11, color: on ? C.priD : C.mid, marginTop: 1 }}>{t.each}</span>}
+                      </div>; })}
+                  </div>
+                  <div style={{ ...CARD, marginTop: 14, padding: "2px 14px 2px 16px" }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: C.mid, padding: "12px 0 8px" }}>{t.pickFlavors}</div>
+                    {flavorRows(p, cart).map(r => { const step = !r.sold || r.q > 0;
+                      return <div key={r.label} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "10px 0", borderTop: `1px solid ${C.line}` }}>
+                        <span style={{ minWidth: 0 }}>
+                          <span style={{ display: "block", fontSize: 15, fontWeight: 600, color: r.sold ? C.light : C.ink }}>{r.label}</span>
+                          {r.sold && step && <span style={{ display: "block", fontSize: 12, fontWeight: 700, color: C.danger, marginTop: 2 }}>{t.sold}</span>}
+                          {r.left > 0 && <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: C.danger, marginTop: 2 }}>{t.left(r.left)}</span>}
+                        </span>
+                        {!step ? <span style={{ fontSize: 13, color: C.light, fontWeight: 600 }}>{t.sold}</span>
+                          : stepper(r.q, () => setFlavor(r, r.q - 1), () => setFlavor(r, r.q + 1), { small: true, decOff: r.q === 0, incOff: r.q >= r.cap, labels: [`${r.label} −`, `${r.label} +`] })}
+                      </div>; })}
+                  </div>
+                  {short > 0 && <div style={{ ...NOTE, marginTop: 10 }}>{t.minNote(p.minQty, short)}</div>}
+                </div>
+              );
+            })()}
+
+            {wide && <div style={{ marginTop: 26 }}>{bar}</div>}
+            <div style={{ background: C.fill, borderRadius: 16, marginTop: 24, padding: "6px 16px" }}>
+              {t.ways.map(([a, b], i) => <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 14, padding: "10px 0", borderTop: i ? `1px solid ${C.line}` : "none" }}><span style={{ fontWeight: 600 }}>{a}</span><span style={{ color: C.mid }}>{b}</span></div>)}
+            </div>
+            {dc && (
+              <div style={{ marginTop: 28 }}>
+                <div style={{ position: "relative", maxHeight: long && !descOpen ? 180 : "none", overflow: "hidden", fontSize: 15, lineHeight: 1.75, color: C.txt }}>
+                  {renderDesc(dc)}
+                  {long && !descOpen && <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 60, background: "linear-gradient(rgba(255,255,255,0), #FFF)" }} />}
+                </div>
+                {long && <button type="button" style={{ ...PILL, marginTop: 10, background: C.fill, fontSize: 14, padding: "10px 16px" }} onClick={() => setDescOpen(!descOpen)} aria-expanded={descOpen}>{descOpen ? t.descLess : t.descMore}</button>}
+              </div>
+            )}
+          </div>
+        </div>
+        {!wide && (
+          <div style={{ position: "sticky", bottom: 0, zIndex: 20, margin: `24px -${pad}px 0`, ...GLASS, borderTop: "1px solid rgba(0,0,0,.07)", padding: `12px ${pad}px calc(12px + env(safe-area-inset-bottom))` }}>{bar}</div>
+        )}
+      </div>
+    );
+  };
+
+  /* ─── Totals ─── */
+  const shipKnown = deliveryMethod !== "delivery" || afterDisc >= FREE_SHIP || shipCost > 0;
+  const toFree = Math.max(0, Math.round((FREE_SHIP - afterDisc) * 100) / 100);
+  const summary = (
+    <div>
+      {row2(t.sub, fmt(subtotal))}
+      {disc > 0 && row2(t.disc, `−${fmt(disc)}`, false, C.sale)}
+      {row2(t.ship, !shipKnown ? t.shipTbd : shipCost === 0 ? t.free : fmt(shipCost), false, shipKnown && shipCost === 0 ? C.priD : shipKnown ? C.ink : C.mid)}
+      <div style={{ borderTop: `1px solid ${C.line}`, marginTop: 8, paddingTop: 8 }}>
+        {row2(t.total, shipKnown ? fmt(total) : <>{fmt(afterDisc)}<span style={{ fontFamily: FT, fontSize: 13, fontWeight: 600, color: C.mid, marginLeft: 6 }}>{t.plusShip}</span></>, true)}
+      </div>
+    </div>
+  );
+  const sideBox = wide ? { ...CARD, padding: 24, position: "sticky", top: 130 } : { marginTop: 18 };
+
+  /* ─── Cart ─── */
+  const renderCart = () => (
+    <div style={wrap}>
+      {topBar(t.cart, null, !wide && langPill)}
+      {cart.length === 0 ? (
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", padding: "28px 0 40px", gap: 18 }}>
+          <span style={{ width: 88, height: 88, borderRadius: 44, background: C.priL, display: "flex", alignItems: "center", justifyContent: "center", color: C.pri }}><Ico size={36} sw={1.7}>{I.bag}</Ico></span>
+          <div style={{ fontSize: 16, fontWeight: 600 }}>{t.empty}</div>
+          <button type="button" style={BTN} onClick={() => toFilter("all")}>{t.shopNow}</button>
+        </div>
+      ) : (
+        <div style={{ display: wide ? "grid" : "block", gridTemplateColumns: "minmax(0, 1fr) 380px", gap: 48, alignItems: "start" }}>
+          <div>
+            {deliveryMethod === "delivery" && (
+              <div style={{ background: C.priL, borderRadius: 16, padding: "14px 16px", marginBottom: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 700, color: C.priD, marginBottom: 10 }}><Ico size={18} sw={1.8}>{I.box}</Ico>{toFree <= 0 ? t.shipC : t.shipA(fmt0(toFree))}</div>
+                {meter((afterDisc / FREE_SHIP) * 100, t.ship0)}
+              </div>
+            )}
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {cart.map(item => { const pr = prodOf(item); const bp2 = unitPriceAt(pr, item.variant, 1); const tp2 = unitOf(item); const isTiered = tp2 < bp2; const nm = pName(item); const lineTotal = Math.round(tp2 * item.qty * 100) / 100;
+                return <Fragment key={item.id}>
+                  <div style={{ ...CARD, display: "flex", gap: 12, padding: 12 }}>
+                    {thumb(item, 68, 12)}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.35 }}>{nm}</div>
+                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "0 8px", fontSize: 12.5, color: C.mid, marginTop: 3 }}>
+                            {item.variant && <span>{item.variant}</span>}
+                            <span>{t.each} {fmt(tp2)}</span>
+                            {isTiered && <span style={{ textDecoration: "line-through", color: C.light }}>{fmt(bp2)}</span>}
+                            {isTiered && <span style={{ color: C.priD, fontWeight: 700 }}>{t.tierOn}</span>}
+                          </div>
+                        </div>
+                        <button type="button" style={{ ...B, color: C.light, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", margin: "-6px -6px 0 0", flexShrink: 0 }} onClick={() => rmItem(item.id)} aria-label={`${nm} ${t.del}`}><Ico size={17}>{I.x}</Ico></button>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8 }}>
+                        {stepper(item.qty, () => updQty(item.id, -1), () => updQty(item.id, 1), { small: true, decOff: item.qty <= 1, labels: [t.dec, t.inc] })}
+                        <span style={{ ...NUM, fontSize: 16 }}>{fmt(lineTotal)}</span>
+                      </div>
+                    </div>
+                  </div>
+                  {isFirstOfShort(item) && <div style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600 }}>{pName(pr)}: {t.minNote(pr.minQty, minShortfall(pr, cart))}</div>}
+                </Fragment>; })}
+            </div>
+          </div>
+          <div style={sideBox}>
+            {coupon ? (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: C.priL, borderRadius: 14, padding: "12px 16px", fontSize: 14, marginBottom: 10 }}>
+                <span style={{ display: "flex", alignItems: "center", gap: 6, color: C.priD, fontWeight: 700 }}><Ico size={16} sw={2.4}>{I.check}</Ico>{couponIn.toUpperCase()}</span>
+                <button type="button" style={{ ...B, textDecoration: "underline", color: C.mid }} onClick={() => { setCoupon(null); setCouponIn(""); }}>{t.remove}</button>
+              </div>
+            ) : (
+              <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+                <input className="nv-inp" style={{ ...INP, flex: 1, minWidth: 0 }} value={couponIn} onChange={e => setCouponIn(e.target.value)} placeholder={t.promo} aria-label={t.promo} />
+                <button type="button" style={{ ...PILL, background: C.ink, color: C.wh, fontSize: 14, fontWeight: 700, padding: "0 20px", borderRadius: 14 }} onClick={applyPromo}>{t.apply}</button>
+              </div>
+            )}
+            {deliveryMethod === "delivery" && afterDisc < FREE_SHIP && (
+              <div style={{ marginBottom: 14 }}>
+                <input id="c-zip" className="nv-inp" style={INP} inputMode="numeric" value={info.zip} onChange={e => handleInfoChange("zip", e.target.value)} placeholder={t.zip} aria-label={t.zip} />
+                <div style={{ fontSize: 12.5, color: C.mid, margin: "6px 0 0 2px" }}>{t.zipHint}</div>
+              </div>
+            )}
+            {summary}
+            <button type="button" style={{ ...BTN, width: "100%", marginTop: 16, ...(shortItem ? { background: C.light } : {}) }}
+              onClick={() => { if (shortItem) { const pr = prodOf(shortItem); setToast(t.minBlock(pName(pr), pr.minQty)); return; } setStep(1); window.scrollTo(0, 0); }}>{t.checkout}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  /* ─── Checkout ─── */
+  const field = (k, label, ph, ac) => (
+    <div style={{ marginBottom: 12, minWidth: 0 }}>
+      <label style={LBL} htmlFor={`f-${k}`}>{label}</label>
+      <input id={`f-${k}`} className="nv-inp" style={INP} value={info[k]} onChange={e => handleInfoChange(k, e.target.value)} placeholder={ph} type={k === "phone" ? "tel" : "text"} inputMode={k === "zip" ? "numeric" : undefined} autoComplete={ac} />
+    </div>
+  );
+  const renderCheckout = () => {
+    // Irvine delivery is not offered here (orders get dropped off case by case); 'irvine' and its gate-code field stay for existing orders
+    const ways = [
+      ["delivery", t.dShip, t.dShipD, afterDisc >= FREE_SHIP ? t.free : info.zip && info.zip.length >= 3 ? fmt(getShipCost(info.zip)) : "", I.box],
+      ["buena_park", t.dBP, t.dBPD, t.free, I.store],
+    ];
+    const phoneDigits = info.phone.replace(/\D/g, "");
+    const ok = deliveryMethod === "buena_park"
+      ? (info.name && phoneDigits.length === 10)
+      : deliveryMethod === "irvine"
+        ? (info.name && phoneDigits.length === 10 && info.addr && info.city && info.state)
+        : (info.name && phoneDigits.length === 10 && info.addr && info.city && info.state && info.zip);
+    return (
+      <div style={wrap}>
+        {topBar(t.info, () => { setStep(0); window.scrollTo(0, 0); }, !wide && langPill)}
+        <div style={{ display: wide ? "grid" : "block", gridTemplateColumns: "minmax(0, 1fr) 380px", gap: 48, alignItems: "start" }}>
+          <div>
+            <h2 style={{ ...H2, margin: "0 2px 10px" }}>{t.howGet}</h2>
+            <div role="radiogroup" aria-label={t.howGet} style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 28 }}>
+              {ways.map(([k, a, b, price, ic]) => { const on = deliveryMethod === k;
+                return (
+                  <button type="button" key={k} role="radio" aria-checked={on} onClick={() => setDeliveryMethod(k)}
+                    style={{ ...B, ...CARD, display: "flex", gap: 12, alignItems: "center", width: "100%", padding: "14px 12px 14px 14px", fontWeight: 400, boxSizing: "border-box", background: on ? C.priL : C.wh, border: `1.5px solid ${on ? C.pri : C.line}` }}>
+                    <span aria-hidden="true" style={{ width: 38, height: 38, borderRadius: 999, background: on ? C.wh : C.fill, color: C.pri, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Ico size={20} sw={1.7}>{ic}</Ico></span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ display: "block", fontSize: 15, fontWeight: 700 }}>{a}{price && <span style={{ color: C.priD, marginLeft: 8 }}>{price}</span>}</span>
+                      <span style={{ display: "block", fontSize: 13, color: C.mid, marginTop: 3, lineHeight: 1.45 }}>{b}</span>
+                      {on && k === "buena_park" && <span style={{ display: "block", fontSize: 13, color: C.ink, marginTop: 8, lineHeight: 1.6 }}>{t.bpAddr}<br />{t.bpHours}</span>}
+                    </span>
+                    <span style={{ width: 24, height: 24, borderRadius: 12, boxSizing: "border-box", boxShadow: on ? "none" : "inset 0 0 0 1.5px #C7C7CC", background: on ? C.pri : C.wh, color: C.wh, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{on && <Ico size={13} sw={3}>{I.check}</Ico>}</span>
+                  </button>
+                ); })}
+            </div>
+            <h2 style={{ ...H2, margin: "0 2px 4px" }}>{t.who}</h2>
+            <p style={{ fontSize: 13, color: C.mid, margin: "0 2px 14px", lineHeight: 1.5 }}>{t.englishOnly}</p>
+            {field("name", t.name, "JANE KIM", "name")}
+            {field("phone", t.phone, "(714) 555-0100", "tel")}
+            {deliveryMethod !== "buena_park" && (
+              <>
+                <div style={{ ...NOTE, margin: "4px 0 12px" }}>{t.addrWarn}</div>
+                {field("addr", t.addr, "123 MAIN ST, APT 4B", "street-address")}
+                {deliveryMethod === "irvine" && field("gateCode", t.gateCode, "#1234")}
+                <div style={{ display: "grid", gridTemplateColumns: deliveryMethod === "delivery" ? "2fr 1fr 1.3fr" : "2fr 1fr", gap: 8 }}>
+                  {field("city", t.city, "LOS ANGELES", "address-level2")}
+                  {field("state", t.state, "CA")}
+                  {deliveryMethod === "delivery" && field("zip", t.zipShort, "90001", "postal-code")}
+                </div>
+              </>
+            )}
+          </div>
+          <div style={wide ? sideBox : { ...CARD, padding: 18, marginTop: 18 }}>
+            {cart.map(item => { const nm = pName(item); const pr = unitOf(item); return <div key={item.id} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 14, padding: "3px 0" }}><span>{nm}{item.variant ? ` (${item.variant})` : ""} × {item.qty}</span><span style={{ fontWeight: 600, whiteSpace: "nowrap" }}>{fmt(Math.round(pr * item.qty * 100) / 100)}</span></div>; })}
+            <div style={{ borderTop: `1px solid ${C.line}`, margin: "10px 0 6px" }} />
+            {summary}
+            <div style={{ ...NOTE, marginTop: 16, fontSize: 12.5 }}>
+              <div style={{ fontWeight: 600 }}>{t.reserveNotice}</div>
+              <div style={{ marginTop: 6 }}><strong>{t.cancelPolicy}:</strong> {t.cancelText}</div>
+            </div>
+            <button type="button" onClick={handleSubmitOrder} disabled={!ok || isSubmitting} style={{ ...BTN, width: "100%", marginTop: 14, ...(ok && !isSubmitting ? {} : BTN_OFF) }}>{isSubmitting ? t.submitting : t.submit}</button>
+            {!ok && <div style={{ fontSize: 12.5, color: C.mid, textAlign: "center", marginTop: 8 }}>{t.fillAll}</div>}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  /* ─── Payment screen (shared between a new order and resuming one from Orders) ─── */
   const renderPaymentScreen = (orderNum, orderTotal, orderItems, docId, isFromHistory, orderDeliveryMethod) => {
     const dm = orderDeliveryMethod || deliveryMethod;
     const showCash = dm === "buena_park";
+    const canPay = payMethod && payId.trim() && !isPaying;
+    const goBack = () => { if (isFromHistory) { setPayingOrder(null); } else { const ph = order?.phone || info.phone || ""; const nm = order?.customerName || info.name || ""; setPage("history"); setStep(0); setHistPhone(ph); setHistName(nm.toUpperCase()); setOrder(null); } setPayMethod(null); setPayId(""); setStockError(null); window.scrollTo(0, 0); };
+    const copyRow = (label, value, first) => (
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "12px 0", borderTop: first ? "none" : `1px solid ${C.line}` }}>
+        <div style={{ minWidth: 0 }}><div style={{ fontSize: 12.5, color: C.mid }}>{label}</div><div style={{ ...NUM, fontSize: 17, marginTop: 4, overflowWrap: "anywhere" }}>{value}</div></div>
+        <button type="button" style={{ ...PILL, color: C.pri, boxShadow: `inset 0 0 0 1.5px ${C.pri}`, background: C.wh }} onClick={() => copy(value)}>{t.copy}</button>
+      </div>
+    );
     return (
-    <div style={{ padding: 20, paddingBottom: 100 }}>
-      <button onClick={() => { if (isFromHistory) { setPayingOrder(null); } else { const ph = order?.phone || info.phone || ""; const nm = order?.customerName || info.name || ""; setPage("history"); setStep(0); setHistPhone(ph); setHistName(nm.toUpperCase()); setOrder(null); } setPayMethod(null); setPayId(""); setStockError(null); }} style={{ ...B, background: "none", color: C.pri, padding: "0 0 14px", fontSize: 14 }}>{isFromHistory ? t.backToOrders : `← ${t.history}`}</button>
-      <div style={{ textAlign: "center" }}>
-        <div style={{ fontSize: 48, marginBottom: 8 }}>💳</div>
-        <div style={{ fontSize: 18, fontWeight: 800, color: C.pri, marginBottom: 12 }}>{t.payFirst}</div>
-        <div style={{ background: C.priL, borderRadius: 14, padding: "14px 24px", display: "inline-block", marginBottom: 12 }}>
-          <div style={{ fontSize: 11, color: C.mid }}>{t.orderNum}</div>
-          <div style={{ fontSize: 26, fontWeight: 800, color: C.pri, letterSpacing: 2 }}>{orderNum}</div>
-        </div>
-        <div style={{ fontSize: 28, fontWeight: 800, marginBottom: 16 }}>{fmt(orderTotal || 0)}</div>
-      </div>
-      {/* Order items summary */}
-      {orderItems && orderItems.length > 0 && <div style={{ background: C.card, borderRadius: 12, padding: 12, border: `1px solid ${C.bdr}`, marginBottom: 16 }}>
-        {orderItems.map((it, i) => <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, padding: "3px 0" }}><span>{it.name} × {it.qty}</span><span style={{ fontWeight: 600 }}>{fmt(it.price * it.qty)}</span></div>)}
-      </div>}
-      {/* Stock error */}
-      {stockError && <div style={{ background: "#FDEDED", borderRadius: 10, padding: 14, marginBottom: 16, border: "1px solid #E74C3C33" }}>
-        <div style={{ fontWeight: 700, fontSize: 13, color: C.danger, marginBottom: 6 }}>⚠️ {t.stockIssue}</div>
-        {stockError.map((e, i) => <div key={i} style={{ fontSize: 12, padding: "2px 0", color: C.danger }}>{e.name}: {e.issue}</div>)}
-      </div>}
-      <div style={{ fontSize: 13, color: C.mid, marginBottom: 14, textAlign: "center" }}>{t.payMsg}</div>
-      <div style={{ background: "#FFF3E0", borderRadius: 10, padding: "10px 14px", marginBottom: 14, fontSize: 11, color: "#E65100", fontWeight: 600, lineHeight: 1.6, textAlign: "center" }}>⚠️ {t.reserveNotice}</div>
-      {/* Payment method selection */}
-      <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
-        <button onClick={() => { setPayMethod("venmo"); setPayId(""); }} style={{ ...B, flex: 1, padding: 12, fontSize: 13, background: payMethod === "venmo" ? "#008CFF" : C.card, color: payMethod === "venmo" ? "#FFF" : C.txt, border: `2px solid ${payMethod === "venmo" ? "#008CFF" : C.bdr}`, borderRadius: 12 }}>💙 {t.payVenmo}</button>
-        <button onClick={() => { setPayMethod("zelle"); setPayId(""); }} style={{ ...B, flex: 1, padding: 12, fontSize: 13, background: payMethod === "zelle" ? "#6D1ED4" : C.card, color: payMethod === "zelle" ? "#FFF" : C.txt, border: `2px solid ${payMethod === "zelle" ? "#6D1ED4" : C.bdr}`, borderRadius: 12 }}>💜 {t.payZelle}</button>
-        {showCash && <button onClick={() => { setPayMethod("cash"); setPayId("cash"); }} style={{ ...B, flex: 1, padding: 12, fontSize: 13, background: payMethod === "cash" ? "#2E7D32" : C.card, color: payMethod === "cash" ? "#FFF" : C.txt, border: `2px solid ${payMethod === "cash" ? "#2E7D32" : C.bdr}`, borderRadius: 12 }}>💵 {t.payCash}</button>}
-      </div>
-      {/* Payment details based on selection */}
-      {payMethod === "venmo" && <div style={{ background: "#E8F4FF", borderRadius: 12, padding: 16, marginBottom: 14 }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "#006BB6", marginBottom: 4 }}>Venmo</div>
-        <div style={{ fontSize: 18, fontWeight: 800, color: "#008CFF", marginBottom: 10 }}>@novo_market</div>
-        <div style={{ background: "#FFF3E0", borderRadius: 8, padding: "6px 10px", fontSize: 11, color: "#E67E22", fontWeight: 600, marginBottom: 10 }}>📝 {t.memo}: {orderNum}</div>
-        <label style={{ fontSize: 11, fontWeight: 700, color: "#006BB6", marginBottom: 4, display: "block" }}>{t.venmoId}</label>
-        <input value={payId} onChange={e => setPayId(e.target.value)} placeholder="@your-venmo" style={{ width: "100%", border: "1px solid #B3D9F2", borderRadius: 8, padding: "8px 12px", fontSize: 13, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box" }} />
-      </div>}
-      {payMethod === "zelle" && <div style={{ background: "#F3E8FF", borderRadius: 12, padding: 16, marginBottom: 14 }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "#5B1EA6", marginBottom: 4 }}>Zelle</div>
-        <div style={{ fontSize: 18, fontWeight: 800, color: "#6D1ED4", marginBottom: 10 }}>949-330-9090</div>
-        <div style={{ background: "#FFF3E0", borderRadius: 8, padding: "6px 10px", fontSize: 11, color: "#E67E22", fontWeight: 600, marginBottom: 10 }}>📝 {t.memo}: {orderNum}</div>
-        <label style={{ fontSize: 11, fontWeight: 700, color: "#5B1EA6", marginBottom: 4, display: "block" }}>{t.zelleId}</label>
-        <input value={payId} onChange={e => setPayId(e.target.value)} placeholder="email or phone" style={{ width: "100%", border: "1px solid #D4B8F0", borderRadius: 8, padding: "8px 12px", fontSize: 13, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box" }} />
-      </div>}
-      {payMethod === "cash" && <div style={{ background: "#E8F5E9", borderRadius: 12, padding: 16, marginBottom: 14 }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "#2E7D32", marginBottom: 4 }}>💵 Cash</div>
-        <div style={{ fontSize: 13, color: "#2E7D32", lineHeight: 1.6 }}>{t.cashNote}</div>
-        <div style={{ fontSize: 12, color: "#558B2F", marginTop: 8 }}>📍 {t.bpAddr}</div>
-        <div style={{ fontSize: 11, color: "#558B2F", marginTop: 2 }}>🕐 {t.bpHours}</div>
-      </div>}
-      {/* I Paid button — only enabled when method + ID selected */}
-      <button onClick={() => handlePaid(payingOrder || { items: orderItems, _docId: docId })} disabled={!payMethod || !payId.trim() || isPaying} style={{ ...B, width: "100%", padding: 14, fontSize: 16, background: (payMethod && payId.trim() && !isPaying) ? C.pri : "#CCC", color: "#FFF", borderRadius: 14, opacity: (payMethod && payId.trim() && !isPaying) ? 1 : .5, marginTop: 8 }}>{isPaying ? "⏳" : `✓ ${t.paid}`}</button>
-      {/* Instagram contact */}
-      <div onClick={() => window.open(`https://instagram.com/${INSTA}`, "_blank")} style={{ marginTop: 16, textAlign: "center", cursor: "pointer", fontSize: 12, color: C.mid }}>
-        <span style={{ background: "linear-gradient(45deg, #f09433, #e6683c, #dc2743, #cc2366, #bc1888)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", fontWeight: 700 }}>📷 @{INSTA}</span>
-        <div style={{ fontSize: 11, color: C.light, marginTop: 2 }}>{t.contactUs}</div>
-      </div>
-    </div>
-  );};
-
-  return <div className="novo-app" style={{ fontFamily: "'Nunito',sans-serif", background: C.bg, minHeight: "100vh", maxWidth: 560, margin: "0 auto", color: C.txt, position: "relative", paddingBottom: 70 }}>
-    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&family=Playfair+Display:wght@700&display=swap" rel="stylesheet" />
-    <style>{`@media(min-width:561px){body{background:#F5F0ED}} *{-webkit-tap-highlight-color:transparent} @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}} .novo-card:active{transform:scale(0.97)}`}</style>
-    {toast && <div style={{ position: "fixed", top: 16, left: "50%", transform: "translateX(-50%)", zIndex: 999, background: C.pri, color: "#FFF", padding: "10px 24px", borderRadius: 10, fontSize: 13, fontWeight: 700, boxShadow: "0 4px 16px rgba(0,0,0,.2)", maxWidth: 400 }}>{toast}</div>}
-
-    {showCancelPolicy && <div onClick={() => setShowCancelPolicy(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div onClick={e => e.stopPropagation()} style={{ background: "#FFF", borderRadius: 16, maxWidth: 400, width: "100%", padding: 24 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}><h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>📋 {t.cancelPolicy}</h3><button onClick={() => setShowCancelPolicy(false)} style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: C.light }}>✕</button></div>
-        <p style={{ fontSize: 13, lineHeight: 1.8, color: C.mid, margin: 0 }}>{t.cancelText}</p>
-        <div onClick={() => window.open(`https://instagram.com/${INSTA}`, "_blank")} style={{ marginTop: 14, cursor: "pointer", fontSize: 12 }}><span style={{ fontWeight: 700, color: "#C2185B" }}>📷 @{INSTA}</span> — {t.contactUs}</div>
-      </div>
-    </div>}
-
-    {/* HEADER */}
-    <div className="novo-header" style={{ background: "#FFF", padding: "10px 16px 8px", position: "sticky", top: 0, zIndex: 100, boxShadow: "0 2px 12px rgba(0,0,0,.06)" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16 }}>
-        {selProd && <button onClick={() => { setSelProd(null); setSelVariant(null); }} aria-label="Back" style={{ ...B, background: "none", color: C.txt, padding: 6, marginRight: -6, display: "inline-flex", alignItems: "center", flexShrink: 0 }}><Icon name="chevronLeft" size={26} stroke={2} /></button>}
-        <div onClick={() => { setPage("shop"); resetAll(); }} style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-          <img src={NOVO_LOGO} alt="NOVO MARKET" style={{ width: 44, height: 44, borderRadius: 12 }} />
-          <div><div data-novo-brand style={{ fontSize: 14, fontWeight: 800, color: C.pri, letterSpacing: -0.3 }}>NOVO MARKET</div><div data-novo-tag style={{ fontSize: 9, color: C.light, fontWeight: 600, letterSpacing: 0.5 }}>{t.tag}</div></div>
-        </div>
-        <div className="novo-header-search" style={{ flex: 1, maxWidth: 520, display: "none", alignItems: "center", gap: 8, background: "#F4F0EB", borderRadius: 999, padding: "9px 16px" }}>
-          <span style={{ color: C.light, display: "inline-flex" }}><Icon name="search" size={16} /></span>
-          <input value={search} onChange={e => { setSearch(e.target.value); if (page !== "shop") setPage("shop"); }} placeholder={t.search} style={{ border: "none", outline: "none", flex: 1, fontSize: 13, background: "transparent", color: C.txt }} />
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-          <button onClick={() => { setPage("shop"); resetAll(); }} className="novo-nav-link" style={{ ...B, background: "none", color: page === "shop" ? C.pri : C.mid, padding: "6px 10px", fontSize: 13, fontWeight: 700, display: "none" }}>{t.shop}</button>
-          <button onClick={() => { setPage("history"); resetAll(); }} className="novo-nav-link" style={{ ...B, background: "none", color: page === "history" ? C.pri : C.mid, padding: "6px 10px", fontSize: 13, fontWeight: 700, display: "none" }}>{t.history}</button>
-          <button onClick={() => setLang(lang === "en" ? "ko" : "en")} style={{ ...B, background: C.priL, color: C.pri, padding: "5px 10px", fontSize: 10, borderRadius: 20, fontWeight: 700 }}>{lang === "en" ? "한국어" : "EN"}</button>
-          <button onClick={() => setShowCancelPolicy(true)} aria-label="Policy" style={{ ...B, background: "none", color: C.light, padding: 6, display: "inline-flex", alignItems: "center" }}><Icon name="info" size={20} stroke={1.8} /></button>
-          <div onClick={() => { setPage("cart"); resetAll(); }} aria-label="Cart" style={{ position: "relative", cursor: "pointer", color: C.txt, padding: 4, display: "inline-flex" }}>
-            <Icon name="cart" size={22} stroke={1.8} />
-            {cartN > 0 && <span style={{ position: "absolute", top: -4, right: -6, background: C.acc, color: "#FFF", borderRadius: "50%", width: 18, height: 18, fontSize: 9, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 1px 4px rgba(216,86,116,.4)" }}>{cartN}</span>}
-          </div>
-        </div>
-      </div>
-    </div>
-
-    {!loaded && <div style={{ textAlign: "center", padding: "60px 0", color: C.light }}><div style={{ fontSize: 40, marginBottom: 12 }}>⏳</div><div>Loading...</div></div>}
-
-    {/* ─── PRODUCT DETAIL ─── */}
-    {loaded && selProd && page === "shop" && !addingToOrder && (() => {
-      const p = activeProducts.find(x => x.id === selProd); if (!p) return null;
-      const nm = pName(p); const dc = pDesc(p); const bp = basePrice(p); const sv = pickVariant(p, selVariant);
-      const mix = p.mixMatch && p.variants && p.variants.length > 0; const tq = selectedTierQty(p, cart, sv?.label); const tp = tq > 0 ? unitPriceAt(p, sv?.label, tq) : bp;
-      return <div className="novo-pdp-page" style={{ padding: 16, paddingBottom: 100, animation: "fadeUp .3s ease" }}>
-        <button onClick={() => { setSelProd(null); setSelVariant(null); }} style={{ ...B, background: "none", color: C.pri, padding: "4px 0 14px", fontSize: 14, display: "flex", alignItems: "center", gap: 4 }}>← {t.back}</button>
-        <div className="novo-pdp">
-        <div className="novo-pdp-gallery"><Gallery media={p.media} emoji={p.image} name={nm} /></div>
-        <div className="novo-pdp-info" style={{ marginTop: 16 }}>
-          {p.sale && <span style={{ background: "linear-gradient(135deg, #E85D5D, #E8879A)", color: "#FFF", fontSize: 11, fontWeight: 700, padding: "4px 12px", borderRadius: 20, marginBottom: 8, display: "inline-block" }}>{Math.round((1 - p.salePrice / p.price) * 100)}% {t.off}</span>}
-          {p.brand && <div style={{ fontSize: 12, color: C.acc, fontWeight: 800, marginBottom: 4, letterSpacing: 0.5 }}>{p.brand}</div>}
-          <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 24, margin: "6px 0 8px", lineHeight: 1.35, fontWeight: 700 }}>{nm}</h2>
-          {p.tags && p.tags.length > 0 && <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 8 }}>{p.tags.map((tag, i) => <span key={i} style={{ fontSize: 11, fontWeight: 600, padding: "3px 10px", borderRadius: 20, background: tag.color || "#EEE", color: tag.textColor || "#555" }}>{tag.label}</span>)}</div>}
-          {!mix && p.variants && p.variants.length > 0 && <div style={{ marginBottom: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: C.mid, marginBottom: 6 }}>{lang === "ko" ? "옵션 선택" : "Select Option"}</div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              {p.variants.map((v, i) => { const active = sv?.label === v.label; const vSold = (v.stock ?? 0) <= 0; return <button key={i} onClick={() => !vSold && setSelVariant(v)} disabled={vSold} style={{ ...B, padding: "10px 18px", fontSize: 13, background: vSold ? "#F5F5F5" : active ? C.pri : "#FFF", color: vSold ? "#AAA" : active ? "#FFF" : C.txt, border: `2px solid ${vSold ? "#DDD" : active ? C.pri : C.bdr}`, borderRadius: 10, display: "flex", flexDirection: "column", alignItems: "center", gap: 2, minWidth: 90, opacity: vSold ? 0.6 : 1 }}><span style={{ fontWeight: 700 }}>{v.label}</span><span style={{ fontSize: 12, fontWeight: 800 }}>{vSold ? (lang === "ko" ? "품절" : "Sold out") : fmt(Number(v.price))}</span></button>; })}
-            </div>
+      <div style={narrow}>
+        {topBar(isFromHistory ? t.payFirst : t.payTitle, goBack, !wide && langPill)}
+        <div style={{ background: C.priL, borderRadius: 28, padding: "26px 26px 24px" }}>
+          <div style={{ fontSize: 13.5, color: C.priD, fontWeight: 600 }}>{t.amt}</div>
+          <div style={{ ...NUM, fontSize: 40, marginTop: 6, color: C.ink }}>{fmt(orderTotal || 0)}</div>
+          <div style={{ fontSize: 13.5, color: C.mid, marginTop: 10 }}>{t.orderNum} <span style={{ color: C.ink, fontWeight: 700 }}>{orderNum}</span></div>
+          {orderItems && orderItems.length > 0 && <div style={{ borderTop: "1px solid rgba(34,96,58,.14)", marginTop: 14, paddingTop: 10 }}>
+            {orderItems.map((it, i) => <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13.5, padding: "3px 0", color: C.txt }}><span>{it.name} × {it.qty}</span><span style={{ fontWeight: 600, whiteSpace: "nowrap" }}>{fmt(it.price * it.qty)}</span></div>)}
           </div>}
-          {!mix && (() => { const vp = sv ? Number(sv.price) : bp; const origP = sv ? Number(sv.origPrice || p.price) : p.price; const isSale = sv ? (sv.origPrice && Number(sv.price) < Number(sv.origPrice)) : p.sale; return <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 12, padding: "12px 0", borderTop: `1px solid ${C.bdr}`, borderBottom: `1px solid ${C.bdr}` }}><span style={{ fontSize: 28, fontWeight: 900, color: isSale ? C.danger : C.pri }}>{fmt(vp)}</span>{isSale && <span style={{ fontSize: 15, textDecoration: "line-through", color: C.light }}>{fmt(origP)}</span>}</div>; })()}
-          {!mix && p.tiered && p.tiered.length > 0 && (() => {
-            const setQtyToTier = (q) => {
-              const hasVars = p.variants && p.variants.length > 0;
-              if (hasVars && !sv) { setToast(t.pickOpt); return; }
-              const avail = sv ? (sv.stock ?? p.stock) : p.stock;
-              if ((avail ?? 1) <= 0) { setToast(lang === "ko" ? "품절된 상품입니다" : "Out of stock"); return; }
-              const key = sv ? `${p.id}__${sv.label}` : p.id;
-              // mixMatch: other flavors already in the cart count toward the tier
-              const cap = Math.max(1, Math.min(fillQty(p, cart, sv?.label, q), avail || q));
-              setCart(prev => {
-                const ex = prev.find(c => c.id === key);
-                if (ex) return prev.map(c => c.id === key ? { ...c, qty: cap } : c);
-                return [...prev, cartItemOf(p, sv, cap)];
-              });
-              setToast(`${cap}${t.ea} · ${t.added}`);
-            };
-            const tierBtn = { flex: 1, textAlign: "center", padding: "10px 4px", borderRadius: 8, border: `1px solid ${C.pri}`, cursor: "pointer", fontFamily: "inherit", transition: "transform .12s ease" };
-            return <div style={{ background: C.priL, borderRadius: 10, padding: "10px 14px", marginBottom: 14 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: C.pri, marginBottom: 6 }}>📦 {t.bulk}{p.mixMatch && <span style={{ marginLeft: 6, background: C.acc, color: "#FFF", fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 10 }}>🔀 {t.mixOk}</span>}</div>
-              <div style={{ display: "flex", gap: 6 }}>
-                <button onClick={() => setQtyToTier(1)} style={{ ...tierBtn, background: (tq < Number(p.tiered[0].qty)) ? C.pri : "#FFF", color: (tq < Number(p.tiered[0].qty)) ? "#FFF" : C.txt }}><div style={{ fontSize: 10, opacity: .8 }}>1{t.ea}</div><div style={{ fontSize: 15, fontWeight: 800 }}>{fmt(bp)}</div></button>
-                {p.tiered.map((tier, i) => { const active = tq >= Number(tier.qty) && (i === p.tiered.length - 1 || tq < Number(p.tiered[i + 1].qty)); const pct = Math.round((1 - Number(tier.price) / bp) * 100);
-                  return <button key={i} onClick={() => setQtyToTier(Number(tier.qty))} style={{ ...tierBtn, background: active ? C.pri : "#FFF", color: active ? "#FFF" : C.txt, position: "relative" }}>{pct > 0 && <div style={{ position: "absolute", top: -8, right: -4, background: C.acc, color: "#FFF", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 6 }}>-{pct}%</div>}<div style={{ fontSize: 10, opacity: .8 }}>{tier.qty}+</div><div style={{ fontSize: 15, fontWeight: 800 }}>{fmt(Number(tier.price))}</div></button>; })}
-              </div>
-              {tq > 0 && <div style={{ fontSize: 11, color: C.pri, fontWeight: 600, marginTop: 6, textAlign: "center" }}>✓ {t.cur}: {fmt(tp)}/{t.ea}</div>}
-            </div>;
-          })()}
-          {!mix && (() => { const hasVars = p.variants && p.variants.length > 0; const needsVariant = hasVars && !sv; const cartId = sv ? `${p.id}__${sv.label}` : p.id; const ic2 = cart.find(c => c.id === cartId); const availStock = sv ? (sv.stock ?? p.stock) : (hasVars ? null : p.stock); const isSoldOut = hasVars ? (sv ? (sv.stock ?? 0) <= 0 : false) : p.stock === 0;
-            return isSoldOut ? <div style={{ ...B, width: "100%", padding: 14, fontSize: 15, textAlign: "center", background: "#CCC", color: "#FFF", borderRadius: 12 }}>{t.sold}</div>
-            : <div style={{ display: "flex", gap: 10 }}>
-              {ic2 && <div style={{ display: "flex", alignItems: "center", gap: 0, background: "#FFF", borderRadius: 12, border: `2px solid ${C.pri}`, overflow: "hidden" }}><button onClick={() => updQty(cartId, -1)} style={{ ...B, background: "none", color: C.pri, fontSize: 20, padding: "8px 14px", borderRadius: 0 }}>−</button><span style={{ fontWeight: 800, fontSize: 16, minWidth: 28, textAlign: "center", color: C.pri }}>{ic2.qty}</span><button onClick={() => updQty(cartId, 1)} style={{ ...B, background: "none", color: C.pri, fontSize: 20, padding: "8px 14px", borderRadius: 0 }}>+</button></div>}
-              <button onClick={() => { if (needsVariant) { setToast(lang === "ko" ? "옵션을 선택해주세요" : "Please select an option"); return; } addToCart(p, sv); }} style={{ ...B, flex: 1, padding: 14, fontSize: 15, background: needsVariant ? "#CCC" : C.pri, color: "#FFF", borderRadius: 12, boxShadow: needsVariant ? "none" : "0 3px 12px rgba(91,154,139,.3)" }}>{needsVariant ? (lang === "ko" ? "옵션을 선택해주세요" : "Select an option") : ic2 ? `✓ ${t.add}` : t.add}</button>
-            </div>; })()}
-          {!mix && (() => { const stk = sv ? (sv.stock ?? p.stock) : p.stock; return stk > 0 && stk <= 10 ? <div style={{ marginTop: 10, fontSize: 12, color: "#E67E22", fontWeight: 600 }}>⚡ {lang === "en" ? `Only ${stk} left!` : `${stk}개 남음!`}</div> : null; })()}
-          <div style={{ height: 16 }} />
-          {mix && (() => {
-            const total = productQty(p.id, cart);
-            const mine = cart.filter(c => (c.productId || c.id) === p.id);
-            const sum = mine.reduce((s2, l) => s2 + (Math.round(unitOf(l) * 100) * l.qty) / 100, 0);
-            const short = minShortfall(p, cart);
-            // Steppers write straight to the cart: 0 removes the flavor's line; going up is capped by the flavor's stock
-            const setFlavor = (r, next) => { const target = next > r.q ? Math.min(next, r.cap) : Math.max(next, 0); setCart(prev => withLineQty(prev, `${p.id}__${r.label}`, target, q => cartItemOf(p, r.variant, q))); };
-            const stepBtn = { ...B, width: 34, height: 34, background: C.priL, color: C.pri, fontSize: 18, padding: 0, borderRadius: 10 };
-            return <div style={{ marginBottom: 18 }}>
-              <div style={{ background: C.priL, borderRadius: 10, padding: "10px 12px", marginBottom: 10 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: C.pri, marginBottom: 8 }}>📦 {t.bundleTitle}<span style={{ marginLeft: 6, background: C.acc, color: "#FFF", fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 10 }}>🔀 {t.mixOk}</span></div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {bundlePrices(p).map(b => { const on = b.plus ? total >= b.qty : total === b.qty; return <div key={b.qty} style={{ flex: "1 0 56px", textAlign: "center", padding: "8px 4px", borderRadius: 8, border: `1px solid ${C.pri}`, background: on ? C.pri : "#FFF", color: on ? "#FFF" : C.txt }}><div style={{ fontSize: 10, opacity: .8 }}>{b.qty}{t.ea}{b.plus ? "~" : ""}</div><div style={{ fontSize: 14, fontWeight: 800 }}>{b.plus ? `${fmt(b.unit)}/${t.ea}` : fmt(b.total)}</div></div>; })}
+        </div>
+        {stockError && <div style={{ ...NOTE, background: C.dangerL, color: C.danger, marginTop: 14 }}>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>{t.stockIssue}</div>
+          {Array.isArray(stockError) ? stockError.map((e, i) => <div key={i}>{e.name}: {e.issue}</div>) : <div>{String(stockError)}</div>}
+        </div>}
+        <div style={{ ...NOTE, marginTop: 14 }}>{t.reserveNotice}</div>
+        <h2 style={{ ...H2, margin: "28px 2px 10px" }}>{t.step1}</h2>
+        <div style={{ display: "flex", gap: 6, background: C.fill, borderRadius: 999, padding: 4 }}>
+          {[["venmo", "Venmo"], ["zelle", "Zelle"], ...(showCash ? [["cash", t.cash]] : [])].map(([k, label]) => (
+            <button type="button" key={k} aria-pressed={payMethod === k} onClick={() => { setPayMethod(k); setPayId(k === "cash" ? "cash" : ""); }}
+              style={{ ...PILL, flex: 1, fontSize: 15, fontWeight: 700, padding: "12px 10px", background: payMethod === k ? C.pri : "transparent", color: payMethod === k ? C.wh : C.ink }}>{label}</button>
+          ))}
+        </div>
+        {(payMethod === "venmo" || payMethod === "zelle") && (
+          <>
+            <h2 style={{ ...H2, margin: "28px 2px 10px" }}>{t.step2}</h2>
+            <div style={{ ...CARD, padding: "2px 14px 2px 16px" }}>
+              {copyRow(payMethod === "venmo" ? "Venmo" : "Zelle", payMethod === "venmo" ? "@novo_market" : "949-330-9090", true)}
+              {copyRow(t.orderNum, orderNum)}
+            </div>
+            <div style={{ ...NOTE, marginTop: 10, fontWeight: 600 }}>{t.memo}: {orderNum}</div>
+            <h2 style={{ ...H2, margin: "28px 2px 10px" }}>{t.step3}</h2>
+            <label style={LBL} htmlFor="f-payid">{payMethod === "venmo" ? t.venmoId : t.zelleId}</label>
+            <input id="f-payid" className="nv-inp" style={INP} value={payId} onChange={e => setPayId(e.target.value)} placeholder={payMethod === "venmo" ? "@your-venmo" : "email or phone"} />
+          </>
+        )}
+        {payMethod === "cash" && <div style={{ ...CARD, marginTop: 16, padding: "14px 16px", fontSize: 14, lineHeight: 1.65 }}>{t.cashNote}<br /><strong>{t.bpAddr}</strong><br />{t.bpHours}</div>}
+        <button type="button" onClick={() => handlePaid(payingOrder || { items: orderItems, _docId: docId })} disabled={!canPay}
+          style={{ ...BTN, width: "100%", marginTop: 26, ...(canPay ? {} : BTN_OFF) }}>{isPaying ? t.paying : payMethod === "cash" ? t.paidCash : t.paidBtn}</button>
+        <div style={{ marginTop: 22 }}>{askRow}</div>
+      </div>
+    );
+  };
+
+  const renderDone = () => (
+    <div style={{ ...narrow, paddingTop: wide ? 60 : 0, display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
+      {!wide && <div style={{ alignSelf: "stretch", display: "flex", justifyContent: "flex-end", padding: "14px 0 30px" }}>{langPill}</div>}
+      <span style={{ width: 88, height: 88, borderRadius: 44, background: C.priL, color: C.pri, display: "flex", alignItems: "center", justifyContent: "center" }}><Ico size={40} sw={2.6}>{I.check}</Ico></span>
+      <h1 style={{ ...H1, marginTop: 24 }}>{t.paidOk}</h1>
+      <p style={{ fontSize: 15, color: C.mid, lineHeight: 1.6, margin: "10px 0 26px", maxWidth: 340 }}>{t.doneSub}</p>
+      <button type="button" style={BTN} onClick={() => { goPage("home"); setOrder(null); }}>{t.goHome}</button>
+    </div>
+  );
+
+  /* ─── Orders (phone + name lookup) ─── */
+  const renderHistory = () => {
+    const lookedUp = histPhone.replace(/\D/g, "").length >= 10 && histName.trim().length >= 1;
+    return (
+      <div style={narrow}>
+        {topBar(t.history, null, !wide && langPill)}
+        <p style={{ fontSize: 14, color: C.mid, margin: "-6px 2px 16px", lineHeight: 1.5 }}>{t.phoneLookup}</p>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 20 }}>
+          <div style={{ minWidth: 0 }}><label style={LBL} htmlFor="l-phone">{t.phone}</label><input id="l-phone" className="nv-inp" type="tel" style={INP} value={histPhone} onChange={e => setHistPhone(formatPhone(e.target.value))} placeholder="(714) 555-0100" /></div>
+          <div style={{ minWidth: 0 }}><label style={LBL} htmlFor="l-name">{t.name}</label><input id="l-name" className="nv-inp" style={INP} value={histName} onChange={e => setHistName(englishOnly(e.target.value).toUpperCase())} placeholder={t.lookupName} /></div>
+        </div>
+        {histOrders.length > 0 ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {histOrders.map(o => {
+              const isPending = o.status === "pending_payment";
+              const fi = FLOW.indexOf(o.status);
+              const chip = isPending ? { background: C.note, color: C.noteInk } : fi >= 0 && fi < 5 ? { background: C.priL, color: C.priD } : { background: C.fill, color: C.mid };
+              return (
+                <div key={o._docId || o.orderNum} style={{ ...CARD, padding: 16 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, borderRadius: 999, padding: "5px 11px", whiteSpace: "nowrap", ...chip }}>{STATUS_LABEL[lang][o.status] || o.status}</span>
+                    <span style={{ fontSize: 12.5, color: C.mid }}>{getOrderDate(o)}</span>
+                  </div>
+                  <div style={{ fontSize: 13, color: C.mid, margin: "10px 0 6px" }}>{t.orderNum} <strong style={{ color: C.ink }}>{o.orderNum}</strong></div>
+                  {(o.items || []).map((it, i) => <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 14, padding: "3px 0" }}><span>{it.name} × {it.qty}</span><span style={{ whiteSpace: "nowrap" }}>{fmt((it.price || 0) * it.qty)}</span></div>)}
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: 10 }}>
+                    <span style={{ fontSize: 14, color: C.mid }}>{t.total}</span>
+                    <span style={{ ...NUM, fontSize: 21 }}>{fmt(o.total || 0)}</span>
+                  </div>
+                  {fi >= 0 && <div style={{ marginTop: 12 }}>{meter(((fi + 1) / FLOW.length) * 100, STATUS_LABEL[lang][o.status], FLOW.length, fi + 1)}</div>}
+                  {o.trackingNum && <button type="button" onClick={() => window.open(trackUrl(o.trackingNum), "_blank")} style={{ ...PILL, marginTop: 12, color: C.pri, boxShadow: `inset 0 0 0 1.5px ${C.pri}`, display: "inline-flex", alignItems: "center", gap: 4 }}>{t.track} {o.trackingNum}<Ico size={14}>{I.next}</Ico></button>}
+                  {isPending && <>
+                    <button type="button" onClick={() => { setPayingOrder(o); setPayMethod(null); setPayId(""); setStockError(null); window.scrollTo(0, 0); }} style={{ ...BTN, width: "100%", marginTop: 14, padding: "14px 20px", fontSize: 15 }}>{t.pendingPay}</button>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                      <button type="button" onClick={() => { setAddingToOrder(o); setPage("shop"); setSearch(""); window.scrollTo(0, 0); }} style={{ ...PILL, flex: 1, background: C.fill }}>{t.addMoreItems}</button>
+                      <button type="button" onClick={() => { setEditingOrder(o); window.scrollTo(0, 0); }} style={{ ...PILL, flex: 1, background: C.fill }}>{t.editOrder}</button>
+                      <button type="button" onClick={() => handleDeleteOrder(o)} style={{ ...PILL, flex: 1, background: C.dangerL, color: C.danger }}>{t.deleteOrderTxt}</button>
+                    </div>
+                  </>}
                 </div>
-              </div>
-              <div style={{ background: "#FFF", borderRadius: 12, border: `1px solid ${C.bdr}`, padding: "6px 12px" }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: C.mid, padding: "6px 0" }}>{t.pickFlavors}</div>
-                {flavorRows(p, cart).map(r => { const step = !r.sold || r.q > 0;
-                  return <div key={r.label} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 0", borderTop: `1px solid ${C.bdr}` }}>
-                    <span style={{ fontSize: 14, fontWeight: 700, color: r.sold ? C.light : C.txt }}>{r.label}{r.sold && step && <span style={{ fontSize: 11, color: C.danger, fontWeight: 700, marginLeft: 6 }}>{t.sold}</span>}{r.left > 0 && <span style={{ fontSize: 11, color: "#E67E22", fontWeight: 600, marginLeft: 6 }}>⚡ {lang === "en" ? `Only ${r.left} left` : `${r.left}개 남음`}</span>}</span>
-                    {!step ? <span style={{ fontSize: 12, color: C.light, fontWeight: 700 }}>{t.sold}</span>
-                    : <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <button onClick={() => setFlavor(r, r.q - 1)} disabled={r.q === 0} aria-label={`${r.label} −`} style={{ ...stepBtn, opacity: r.q === 0 ? .4 : 1 }}>−</button>
-                      <span style={{ fontWeight: 800, fontSize: 16, minWidth: 22, textAlign: "center", color: r.q ? C.pri : C.light }}>{r.q}</span>
-                      <button onClick={() => setFlavor(r, r.q + 1)} disabled={r.q >= r.cap} aria-label={`${r.label} +`} style={{ ...stepBtn, opacity: r.q >= r.cap ? .4 : 1 }}>+</button>
-                    </div>}
-                  </div>; })}
-                <div style={{ borderTop: `1px solid ${C.bdr}`, padding: "10px 0 6px", fontSize: 14, fontWeight: 800, color: C.pri }}>🛒 {t.inCart}: {total}{t.ea} · {fmt(sum)}</div>
-                {short > 0 && <div style={{ fontSize: 12, color: C.danger, fontWeight: 700, paddingBottom: 6 }}>⚠️ {t.minNote(p.minQty, short)}</div>}
-                {total > 0 && <button onClick={() => { setPage("cart"); resetAll(); }} style={{ ...B, width: "100%", padding: 12, margin: "4px 0 8px", fontSize: 14, background: C.pri, color: "#FFF", borderRadius: 10 }}>{t.viewCart} →</button>}
-              </div>
-            </div>;
-          })()}
-          <div style={{ fontSize: 14, lineHeight: 1.7, color: C.mid, margin: "0 0 20px" }}>{renderDesc(dc)}</div>
-        </div>
-        </div>
-      </div>;
-    })()}
-
-    {/* ─── SHOP: adding to existing order ─── */}
-    {loaded && page === "shop" && addingToOrder && !selProd && <div style={{ padding: "12px 16px 20px" }}>
-      <button onClick={() => { setAddingToOrder(null); setPage("history"); }} style={{ ...B, background: "none", color: C.pri, padding: "0 0 8px", fontSize: 14 }}>{t.backToOrders}</button>
-      <div style={{ background: "#FFF3E0", borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontSize: 12, color: "#E67E22", fontWeight: 700 }}>📦 {t.addMoreItems} — {addingToOrder.orderNum}</div>
-      <div style={{ background: C.wh, borderRadius: 10, border: `1px solid ${C.bdr}`, padding: "9px 12px", display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}><span style={{ color: C.light, display: "inline-flex" }}><Icon name="search" size={16} /></span><input value={search} onChange={e => setSearch(e.target.value)} placeholder={t.search} style={{ border: "none", outline: "none", flex: 1, fontSize: 13, fontFamily: "'Nunito',sans-serif", background: "transparent" }} /></div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        {activeProducts.filter(p => p.stock > 0 && (!search || [p.nameKo,p.nameEn,p.brand,...(p.tags||[]).map(t=>t.label)].filter(Boolean).some(f=>f.toLowerCase().includes(search.toLowerCase())))).map(p => {
-          const nm = pName(p); const pr = basePrice(p); const hasImg = p.media && p.media.length > 0 && p.media[0].url;
-          return <div key={p.id} style={{ background: C.card, borderRadius: 12, overflow: "hidden", border: `1px solid ${C.bdr}`, display: "flex", flexDirection: "column" }}>
-            <div style={{ height: 120, background: "#F5F2ED", flexShrink: 0 }}>{hasImg ? <LazyImg src={p.media[0].url} alt={nm} style={{ width: "100%", height: 120 }} /> : <div style={{ height: 120, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 40 }}>{p.image || "📦"}</div>}</div>
-            <div style={{ padding: "8px 10px 10px", display: "flex", flexDirection: "column", flex: 1 }}><div style={{ fontSize: 11, fontWeight: 700, marginBottom: 4 }}>{nm}</div><div style={{ fontSize: 14, fontWeight: 800, color: C.pri, marginBottom: 6 }}>{fmt(pr)}</div><button onClick={() => handleAddToOrder(addingToOrder, p)} style={{ ...B, width: "100%", padding: 7, fontSize: 11, background: C.pri, color: "#FFF", marginTop: "auto" }}>+ {t.add}</button></div>
-          </div>;
-        })}
-      </div>
-    </div>}
-
-    {/* ─── SHOP GRID (normal) ─── */}
-    {loaded && page === "shop" && !selProd && !addingToOrder && <div style={{ padding: "12px 16px 20px" }}>
-      <div className="novo-shop-search" style={{ background: "#FFF", borderRadius: 24, padding: "10px 16px", display: "flex", alignItems: "center", gap: 10, marginBottom: 12, boxShadow: "0 2px 10px rgba(0,0,0,.05)" }}><span style={{ color: C.light, display: "inline-flex" }}><Icon name="search" size={18} /></span><input value={search} onChange={e => setSearch(e.target.value)} placeholder={t.search} style={{ border: "none", outline: "none", flex: 1, fontSize: 14, fontFamily: "'Nunito',sans-serif", background: "transparent", color: C.txt }} /></div>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${C.bdr}`, marginBottom: 10, paddingBottom: 0 }}>
-        <div style={{ display: "flex", flex: 1, gap: 4, overflowX: "auto" }}>
-          {[{ id: "all", label: t.allCat }, ...catList.map(c => ({ id: c.id, label: lang === "en" ? c.nameEn : c.nameKo }))].map(c => {
-            const active = cat === c.id;
-            return <button key={c.id} onClick={() => setCat(c.id)} style={{ ...B, padding: "10px 14px", fontSize: 13, whiteSpace: "nowrap", background: "none", color: active ? C.txt : C.light, borderRadius: 0, fontWeight: active ? 800 : 600, borderBottom: `2px solid ${active ? C.pri : "transparent"}`, marginBottom: -1 }}>{c.label}</button>;
-          })}
-        </div>
-        {brandList.length > 0 && <select value={brandFilter} onChange={e => setBrandFilter(e.target.value)} style={{ border: `1px solid ${C.bdr}`, borderRadius: 8, padding: "7px 28px 7px 10px", fontSize: 12, background: brandFilter === "all" ? "#FFF" : C.accBg, color: brandFilter === "all" ? C.mid : C.acc, fontWeight: brandFilter === "all" ? 600 : 700, cursor: "pointer", appearance: "none", WebkitAppearance: "none", backgroundImage: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238A8A8A' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>")`, backgroundRepeat: "no-repeat", backgroundPosition: "right 8px center", marginBottom: 8 }}>
-          <option value="all">{lang === "en" ? "All Brands" : "전체 브랜드"}</option>
-          {brandList.map(b => <option key={b} value={b}>{b}</option>)}
-        </select>}
-      </div>
-      <div className="novo-hero" style={{ background: "linear-gradient(135deg, #FFF0F3, #FFECD2)", borderRadius: 12, padding: "10px 14px", marginBottom: 14, fontSize: 12, color: C.acc, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>🚚 {t.freeNote}</div>
-      <div className="novo-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(155px, 1fr))", gap: 12 }}>
-        {filtered.map(p => {
-          const nm = pName(p); const pr = basePrice(p); const hasVars = p.variants && p.variants.length > 0; const so = hasVars ? p.variants.every(v => (v.stock ?? 0) <= 0) : p.stock === 0; const hasImg = p.media && p.media.length > 0 && p.media[0].url;
-          return <div key={p.id} className="novo-card" onClick={() => { setSelProd(p.id); setSelVariant(null); }} style={{ background: "#FFF", borderRadius: 16, overflow: "hidden", position: "relative", cursor: "pointer", opacity: so ? .55 : 1, boxShadow: "0 2px 12px rgba(0,0,0,.06)", display: "flex", flexDirection: "column", transition: "transform .2s, box-shadow .2s" }}>
-            {p.sale && !so && <div style={{ position: "absolute", top: 8, left: 8, background: "linear-gradient(135deg, #E85D5D, #E8879A)", color: "#FFF", fontSize: 10, fontWeight: 800, padding: "3px 10px", borderRadius: 20, zIndex: 2 }}>{Math.round((1 - p.salePrice / p.price) * 100)}%</div>}
-            {so && <div style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)", background: "rgba(0,0,0,.6)", color: "#FFF", fontSize: 11, fontWeight: 800, padding: "6px 20px", borderRadius: 20, zIndex: 2, backdropFilter: "blur(2px)" }}>{t.sold}</div>}
-            {p.media && p.media.length > 1 && <div style={{ position: "absolute", top: 8, right: 8, background: "rgba(255,255,255,.85)", color: C.mid, borderRadius: 12, padding: "2px 8px", fontSize: 10, fontWeight: 700, zIndex: 2, backdropFilter: "blur(4px)" }}>+{p.media.length}</div>}
-            <div style={{ height: 170, background: C.warm, flexShrink: 0 }}>{hasImg ? <LazyImg src={p.media[0].url} alt={nm} style={{ width: "100%", height: 170, objectFit: "contain" }} /> : <div style={{ height: 170, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 48 }}>{p.image || "📦"}</div>}</div>
-            <div style={{ padding: "10px 12px 12px", display: "flex", flexDirection: "column", flex: 1 }}>
-              {p.brand && <div style={{ fontSize: 10, color: C.acc, fontWeight: 700, marginBottom: 2, letterSpacing: 0.3 }}>{p.brand}</div>}
-              <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.35, marginBottom: 1, color: C.txt }}>{p.nameKo || ""}</div>
-              <div style={{ fontSize: 10, color: C.light, lineHeight: 1.2, marginBottom: 6 }}>{p.nameEn || ""}</div>
-              <div style={{ display: "flex", alignItems: "baseline", gap: 5, marginBottom: 6 }}>{p.sale ? <><span style={{ fontSize: 16, fontWeight: 900, color: C.danger }}>{fmt(pr)}</span><span style={{ fontSize: 10, color: C.light, textDecoration: "line-through" }}>{fmt(p.price)}</span></> : <span style={{ fontSize: 16, fontWeight: 900, color: C.pri }}>{fmt(pr)}</span>}</div>
-              <div style={{ minHeight: 18, marginBottom: 6 }}>
-                {p.tiered && p.tiered.length > 0 && <div style={{ fontSize: 9, color: C.pri, fontWeight: 700, background: C.priL, padding: "3px 8px", borderRadius: 8, display: "inline-block" }}>📦 {(() => { const b0 = p.mixMatch ? bundlePrices(p)[0] : null; return b0 && !b0.plus ? t.cardFrom(b0.qty, fmt(b0.total)) : `${p.tiered[0].qty}+ ${fmt(Number(p.tiered[0].price))}`; })()}</div>}
-                {p.tags && p.tags.length > 0 && <div style={{ display: "flex", flexWrap: "wrap", gap: 3, marginTop: 3 }}>{p.tags.slice(0, 2).map((tag, i) => <span key={i} style={{ fontSize: 9, fontWeight: 600, padding: "2px 6px", borderRadius: 10, background: tag.color || "#F5F5F5", color: tag.textColor || "#666" }}>{tag.label}</span>)}{p.tags.length > 2 && <span style={{ fontSize: 9, color: C.light }}>+{p.tags.length - 2}</span>}</div>}
-              </div>
-              <button onClick={e => { e.stopPropagation(); if (so) return; if (hasVars) { setSelProd(p.id); setSelVariant(null); } else addToCart(p); }} disabled={so} style={{ ...B, width: "100%", padding: "8px 0", fontSize: 12, background: so ? "#DDD" : C.pri, color: "#FFF", marginTop: "auto", borderRadius: 10, boxShadow: so ? "none" : "0 2px 8px rgba(91,154,139,.25)" }}>{so ? t.sold : hasVars ? (lang === "ko" ? "옵션 선택" : "Select Option") : t.add}</button>
-            </div>
-          </div>;
-        })}
-      </div>
-    </div>}
-
-    {/* ─── CART ─── */}
-    {loaded && page === "cart" && step === 0 && <div style={{ padding: 16 }}>
-      <button onClick={() => setPage("shop")} style={{ ...B, background: "none", color: C.pri, padding: "0 0 14px", fontSize: 14 }}>{t.back}</button>
-      <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 20, marginBottom: 14 }}>🛒 {t.cart}</h2>
-      {cart.length === 0 ? <div style={{ textAlign: "center", padding: "40px 0", color: C.light }}><div style={{ fontSize: 40, marginBottom: 8 }}>🛒</div><div>{t.empty}</div><button onClick={() => setPage("shop")} style={{ ...B, marginTop: 16, background: C.pri, color: "#FFF", padding: "10px 24px", fontSize: 13 }}>{t.shopNow}</button></div> : <>
-        {cart.map(item => { const bp2 = unitPriceAt(prodOf(item), item.variant, 1); const tp2 = unitOf(item); const isTiered = tp2 < bp2; const nm = pName(item); const hasImg = item.media && item.media[0]?.url; const lineTotal = Math.round(tp2 * item.qty * 100) / 100;
-          return <Fragment key={item.id}><div style={{ background: C.card, borderRadius: 12, padding: 10, marginBottom: 8, display: "flex", gap: 10, alignItems: "center", border: `1px solid ${C.bdr}` }}>
-            {hasImg ? <div style={{ width: 50, height: 50, borderRadius: 8, overflow: "hidden", flexShrink: 0 }}><img src={item.media[0].url} alt={nm} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain" }} /></div> : <div style={{ fontSize: 30, width: 50, textAlign: "center", flexShrink: 0 }}>{item.image || "📦"}</div>}
-            <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12, fontWeight: 700, marginBottom: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nm}{item.variant && <span style={{ fontSize: 10, color: C.acc, fontWeight: 600, marginLeft: 4 }}>({item.variant})</span>}</div><div style={{ display: "flex", alignItems: "center", gap: 4 }}><span style={{ fontSize: 13, fontWeight: 800, color: isTiered ? C.acc : C.pri }}>{fmt(tp2)}</span>{isTiered && <span style={{ fontSize: 10, color: C.light, textDecoration: "line-through" }}>{fmt(bp2)}</span>}<span style={{ fontSize: 11, color: C.mid, marginLeft: 4 }}>= {fmt(lineTotal)}</span></div></div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}><button onClick={() => updQty(item.id, -1)} style={{ ...B, width: 26, height: 26, background: C.priL, color: C.pri, fontSize: 14, padding: 0 }}>−</button><span style={{ fontWeight: 700, fontSize: 13, minWidth: 16, textAlign: "center" }}>{item.qty}</span><button onClick={() => updQty(item.id, 1)} style={{ ...B, width: 26, height: 26, background: C.priL, color: C.pri, fontSize: 14, padding: 0 }}>+</button></div>
-            <button onClick={() => rmItem(item.id)} style={{ ...B, background: "none", color: C.danger, fontSize: 16, padding: 4 }}>✕</button>
+              );
+            })}
           </div>
-          {isFirstOfShort(item) && (() => { const pr = prodOf(item); return <div style={{ fontSize: 11, color: C.danger, fontWeight: 700, margin: "-4px 4px 10px" }}>⚠️ {pName(pr)}: {t.minNote(pr.minQty, minShortfall(pr, cart))}</div>; })()}
-          </Fragment>; })}
-        <div style={{ background: C.card, borderRadius: 10, padding: 10, margin: "10px 0", border: `1px solid ${C.bdr}` }}>
-          <div style={{ display: "flex", gap: 6 }}><input value={couponIn} onChange={e => setCouponIn(e.target.value)} placeholder={t.promo} style={{ flex: 1, border: `1px solid ${C.bdr}`, borderRadius: 8, padding: "8px 10px", fontSize: 12, fontFamily: "'Nunito',sans-serif" }} /><button onClick={applyPromo} style={{ ...B, background: C.pri, color: "#FFF", padding: "8px 14px", fontSize: 12 }}>{t.apply}</button></div>
-          {coupon && <div style={{ marginTop: 6, fontSize: 11, color: C.pri, fontWeight: 600, display: "flex", justifyContent: "space-between" }}><span>✓ {couponIn.toUpperCase()}</span><button onClick={() => { setCoupon(null); setCouponIn(""); }} style={{ ...B, background: "none", color: C.danger, padding: 0, fontSize: 11 }}>{t.remove}</button></div>}
-        </div>
-        <div style={{ background: C.card, borderRadius: 10, padding: 10, margin: "10px 0", border: `1px solid ${C.bdr}` }}>
-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            <span style={{ fontSize: 13 }}>📍</span>
-            <input value={info.zip} onChange={e => handleInfoChange("zip", e.target.value)} placeholder={t.zipForShip} style={{ flex: 1, border: `1px solid ${C.bdr}`, borderRadius: 8, padding: "8px 10px", fontSize: 12, fontFamily: "'Nunito',sans-serif" }} />
-          </div>
-          {info.zip && info.zip.length >= 3 && afterDisc < FREE_SHIP && <div style={{ marginTop: 6, fontSize: 11, color: C.pri, fontWeight: 600 }}>🚚 {lang === "en" ? "Shipping" : "배송비"}: {fmt(getShipCost(info.zip))}</div>}
-          {afterDisc >= FREE_SHIP && <div style={{ marginTop: 6, fontSize: 11, color: C.pri, fontWeight: 600 }}>🎉 {t.free}!</div>}
-        </div>
-        <div style={{ background: C.card, borderRadius: 12, padding: 14, border: `1px solid ${C.bdr}` }}>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}><span style={{ color: C.light }}>{t.sub}</span><span style={{ fontWeight: 700 }}>{fmt(subtotal)}</span></div>
-          {disc > 0 && <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6, color: C.danger }}><span>Discount</span><span style={{ fontWeight: 700 }}>−{fmt(disc)}</span></div>}
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}><span style={{ color: C.light }}>{t.ship}</span><span style={{ fontWeight: 700, color: afterDisc >= FREE_SHIP ? C.pri : shipCost > 0 ? C.txt : C.light }}>{afterDisc >= FREE_SHIP ? `🎉 ${t.free}` : shipCost > 0 ? fmt(shipCost) : (lang === "en" ? "Enter ZIP ↑" : "ZIP 입력 ↑")}</span></div>
-          {afterDisc < FREE_SHIP && <div style={{ fontSize: 11, color: C.acc, background: C.accBg, padding: "5px 8px", borderRadius: 6, marginBottom: 10 }}>🚚 {fmt(FREE_SHIP - afterDisc)} {t.moreFree}</div>}
-          <div style={{ borderTop: `1px solid ${C.bdr}`, paddingTop: 10, display: "flex", justifyContent: "space-between", fontSize: 17, fontWeight: 800 }}><span>{t.total}</span><span style={{ color: C.pri }}>{afterDisc >= FREE_SHIP ? fmt(afterDisc) : shipCost > 0 ? fmt(total) : `${fmt(afterDisc)} + ${t.ship}`}</span></div>
-          <button onClick={() => { if (shortItem) { const pr = prodOf(shortItem); setToast(t.minBlock(pName(pr), pr.minQty)); return; } setStep(1); }} style={{ ...B, width: "100%", padding: 13, marginTop: 14, fontSize: 14, background: shortItem ? "#CCC" : C.pri, color: "#FFF", borderRadius: 12 }}>{t.checkout} →</button>
-        </div>
+        ) : <div style={{ textAlign: "center", padding: "28px 0", fontSize: 15, color: C.mid }}>{lookedUp ? t.none : t.enterLookup}</div>}
+        <div style={{ textAlign: "center", margin: "18px 0 12px" }}>{policyLink}</div>
+        {askRow}
+      </div>
+    );
+  };
+
+  /* ─── Page assembly ─── */
+  const detailView = selProd && !addingToOrder && ["home", "shop", "brands"].includes(page) ? renderDetail() : null;
+  const listPage = ["home", "shop", "brands"].includes(page) && !detailView;
+  const checkingOut = page === "cart" && (step === 1 || step === 2);
+  const showNav = !wide && !detailView && !checkingOut && !payingOrder && !editingOrder;
+  const navKey = page === "shop" && brandFilter !== "all" ? "brands" : page;
+  const navItem = (key, icon, label, act, badge) => {
+    const on = navKey === key && !addingToOrder;
+    return (
+      <button type="button" key={key} onClick={act} aria-current={on ? "page" : undefined}
+        style={{ ...B, position: "relative", flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, padding: "9px 0 8px", fontSize: 11.5, fontWeight: on ? 700 : 500, color: on ? C.pri : C.mid }}>
+        <Ico size={23} sw={on ? 2.2 : 1.7}>{icon}</Ico>
+        <span>{label}</span>
+        {badge > 0 && <span style={{ ...NUM, position: "absolute", top: 4, left: "calc(50% + 6px)", minWidth: 18, height: 18, padding: "0 4px", boxSizing: "border-box", borderRadius: 9, background: C.pri, color: C.wh, fontSize: 10.5, display: "flex", alignItems: "center", justifyContent: "center" }}>{badge}</span>}
+      </button>
+    );
+  };
+  const nav = showNav && (
+    <nav aria-label={t.nShop} style={{ position: "sticky", bottom: 0, zIndex: 20, ...GLASS, borderTop: "1px solid rgba(0,0,0,.07)", display: "flex", paddingBottom: "env(safe-area-inset-bottom)" }}>
+      {navItem("home", I.home, t.tHome, () => goPage("home"))}
+      {navItem("shop", I.grid, t.nShop, () => toFilter("all"))}
+      {navItem("brands", I.tag, t.tBrands, () => goPage("brands"))}
+      {navItem("cart", I.bag, t.cart, () => goPage("cart"), cartN)}
+      {navItem("history", I.receipt, t.history, () => goPage("history"))}
+    </nav>
+  );
+  const waiting = !loaded && (["home", "shop", "brands"].includes(page) || (page === "cart" && step < 2));
+
+  return <div className="nv" lang={lang} style={{ fontFamily: FT, color: C.ink, background: C.wh, minHeight: "100vh", display: "flex", flexDirection: "column", WebkitFontSmoothing: "antialiased", wordBreak: "keep-all" }}>
+    {(wide || listPage) && header}
+    <main style={{ flex: 1, paddingBottom: listPage ? 0 : wide ? 64 : 32 }}>
+      {waiting ? <div role="status" style={{ textAlign: "center", padding: "96px 16px", color: C.mid, fontSize: 15 }}>{t.loading}</div> : <>
+        {detailView}
+        {listPage && page === "home" && renderHome()}
+        {listPage && page === "shop" && (addingToOrder ? renderAdding() : renderShop())}
+        {listPage && page === "brands" && renderBrands()}
+        {page === "cart" && step === 0 && renderCart()}
+        {page === "cart" && step === 1 && renderCheckout()}
       </>}
-    </div>}
+      {/* ─── PAYMENT SCREEN (new order) ─── */}
+      {page === "cart" && step === 2 && order && !payingOrder && renderPaymentScreen(order.id, order.total, order.items, order._docId, false, order.deliveryMethod)}
+      {/* ─── PAYMENT SCREEN (from Orders tab) ─── */}
+      {payingOrder && renderPaymentScreen(payingOrder.orderNum, payingOrder.total, payingOrder.items, payingOrder._docId, true, payingOrder.deliveryMethod)}
+      {page === "cart" && step === 3 && renderDone()}
+      {page === "history" && !payingOrder && !editingOrder && renderHistory()}
+      {page === "history" && editingOrder && <EditOrderPanel order={editingOrder} products={products} lang={lang} t={t} pName={pName} onClose={() => setEditingOrder(null)} onUpdate={handleUpdateOrder} onDelete={handleDeleteOrder} langSlot={!wide && langPill} />}
+    </main>
+    {listPage && loaded && footer}
+    {nav}
 
-    {/* ─── CHECKOUT FORM ─── */}
-    {loaded && page === "cart" && step === 1 && <div style={{ padding: 16, paddingBottom: 100 }}>
-      <button onClick={() => setStep(0)} style={{ ...B, background: "none", color: C.pri, padding: "0 0 14px", fontSize: 14 }}>{t.back}</button>
-      <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 20, marginBottom: 16 }}>{t.info}</h2>
-      <div style={{ background: C.card, borderRadius: 14, padding: 14, border: `1px solid ${C.bdr}`, marginBottom: 16 }}>
-        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>🛒</div>
-        {cart.map(item => { const nm = pName(item); const pr = unitOf(item); return <div key={item.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "3px 0" }}><span>{nm}{item.variant ? ` (${item.variant})` : ""} × {item.qty}</span><span style={{ fontWeight: 700 }}>{fmt(Math.round(pr * item.qty * 100) / 100)}</span></div>; })}
-        <div style={{ display: "flex", justifyContent: "space-between", padding: "10px 0 0", fontSize: 16, fontWeight: 800, borderTop: `1px solid ${C.bdr}`, marginTop: 8 }}><span>{t.total}</span><span>{fmt(total)}</span></div>
-      </div>
-      {/* Delivery Method Selector */}
-      <div style={{ marginBottom: 16 }}>
-        <label style={{ fontSize: 11, fontWeight: 700, color: C.light, marginBottom: 6, display: "block", textTransform: "uppercase", letterSpacing: .5 }}>{t.deliveryMethodLabel}</label>
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          {[
-            { k: "delivery", label: t.deliveryShip },
-            { k: "irvine", label: t.deliveryIrvine },
-            { k: "buena_park", label: t.deliveryBP },
-          ].map(dm => <button key={dm.k} onClick={() => setDeliveryMethod(dm.k)} style={{ ...B, padding: "12px 14px", fontSize: 13, textAlign: "left", background: deliveryMethod === dm.k ? C.priL : C.card, color: deliveryMethod === dm.k ? C.pri : C.txt, border: `2px solid ${deliveryMethod === dm.k ? C.pri : C.bdr}`, borderRadius: 12, fontWeight: deliveryMethod === dm.k ? 700 : 500 }}>{dm.label}</button>)}
-        </div>
-      </div>
-      {/* Buena Park pickup info */}
-      {deliveryMethod === "buena_park" && <div style={{ background: "#E8F5E9", borderRadius: 10, padding: 14, marginBottom: 14, border: "1px solid #A5D6A733" }}>
-        <div style={{ fontSize: 13, fontWeight: 700, color: "#2E7D32", marginBottom: 6 }}>📍 {t.bpNote}</div>
-        <div style={{ fontSize: 12, color: "#2E7D32", marginBottom: 4 }}>{t.bpAddr}</div>
-        <div style={{ fontSize: 11, color: "#558B2F" }}>🕐 {t.bpHours}</div>
-      </div>}
-      {/* Irvine delivery info */}
-      {deliveryMethod === "irvine" && <div style={{ background: "#E3F2FD", borderRadius: 10, padding: 14, marginBottom: 14, border: "1px solid #90CAF933" }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: "#1565C0" }}>🏠 {t.irvineNote}</div>
-      </div>}
-      {deliveryMethod !== "buena_park" && shipCost === 0 && <div style={{ background: C.priL, borderRadius: 8, padding: "8px 12px", marginBottom: 14, fontSize: 12, color: C.pri, fontWeight: 600 }}>🎉 {deliveryMethod === "irvine" ? (lang === "en" ? "Free delivery!" : "무료 배달!") : t.free + "!"}</div>}
-      <div style={{ background: "#FFF8E1", borderRadius: 8, padding: "8px 12px", marginBottom: 14, fontSize: 11, color: "#F57F17", fontWeight: 600 }}>✍️ {t.englishOnly}</div>
-      <div style={{ marginBottom: 12 }}><label style={{ fontSize: 11, fontWeight: 700, color: C.light, marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: .5 }}>{t.name}</label><input value={info.name} onChange={e => handleInfoChange("name", e.target.value)} type="text" placeholder="JOHN DOE" style={{ width: "100%", border: `1px solid ${C.bdr}`, borderRadius: 10, padding: "10px 14px", fontSize: 14, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box", background: "#FFF" }} /></div>
-      <div style={{ marginBottom: 12 }}><label style={{ fontSize: 11, fontWeight: 700, color: C.light, marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: .5 }}>{t.phone}</label><input value={info.phone} onChange={e => handleInfoChange("phone", e.target.value)} type="tel" placeholder="(123) 456-7890" style={{ width: "100%", border: `1px solid ${C.bdr}`, borderRadius: 10, padding: "10px 14px", fontSize: 14, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box", background: "#FFF" }} /></div>
-      {/* Address fields — shown for delivery and irvine */}
-      {deliveryMethod !== "buena_park" && <>
-        <div style={{ background: "#FFF3E0", borderRadius: 8, padding: "8px 12px", marginBottom: 8, fontSize: 11, color: "#E67E22", fontWeight: 600, lineHeight: 1.5 }}>{t.addrWarn}</div>
-        <div style={{ marginBottom: 12 }}><label style={{ fontSize: 11, fontWeight: 700, color: C.light, marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: .5 }}>{t.addr}</label><input value={info.addr} onChange={e => handleInfoChange("addr", e.target.value)} type="text" placeholder="123 MAIN ST, APT 4B" style={{ width: "100%", border: `1px solid ${C.bdr}`, borderRadius: 10, padding: "10px 14px", fontSize: 14, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box", background: "#FFF" }} /></div>
-        {deliveryMethod === "irvine" && <div style={{ marginBottom: 12 }}><label style={{ fontSize: 11, fontWeight: 700, color: C.light, marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: .5 }}>{t.gateCode}</label><input value={info.gateCode} onChange={e => handleInfoChange("gateCode", e.target.value)} type="text" placeholder="#1234" style={{ width: "100%", border: `1px solid ${C.bdr}`, borderRadius: 10, padding: "10px 14px", fontSize: 14, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box", background: "#FFF" }} /></div>}
-        <div style={{ display: "grid", gridTemplateColumns: deliveryMethod === "delivery" ? "2fr 1fr 1fr" : "2fr 1fr", gap: 10, marginBottom: 12 }}>
-          <div><label style={{ fontSize: 11, fontWeight: 700, color: C.light, marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: .5 }}>{t.city}</label><input value={info.city} onChange={e => handleInfoChange("city", e.target.value)} placeholder={deliveryMethod === "irvine" ? "IRVINE" : "LOS ANGELES"} style={{ width: "100%", border: `1px solid ${C.bdr}`, borderRadius: 10, padding: "10px 14px", fontSize: 14, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box", background: "#FFF" }} /></div>
-          <div><label style={{ fontSize: 11, fontWeight: 700, color: C.light, marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: .5 }}>{t.state}</label><input value={info.state} onChange={e => handleInfoChange("state", e.target.value)} placeholder="CA" style={{ width: "100%", border: `1px solid ${C.bdr}`, borderRadius: 10, padding: "10px 14px", fontSize: 14, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box", background: "#FFF" }} /></div>
-          {deliveryMethod === "delivery" && <div><label style={{ fontSize: 11, fontWeight: 700, color: C.light, marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: .5 }}>{t.zip}</label><input value={info.zip} onChange={e => handleInfoChange("zip", e.target.value)} placeholder="90001" style={{ width: "100%", border: `1px solid ${C.bdr}`, borderRadius: 10, padding: "10px 14px", fontSize: 14, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box", background: "#FFF" }} /></div>}
-        </div>
-        {deliveryMethod === "delivery" && info.zip && info.zip.length >= 3 && <div style={{ background: C.priL, borderRadius: 8, padding: "8px 12px", marginBottom: 12, fontSize: 12, color: C.pri, fontWeight: 600 }}>🚚 {lang === "en" ? "Estimated shipping" : "예상 배송비"}: {afterDisc >= FREE_SHIP ? `🎉 ${t.free}` : fmt(getShipCost(info.zip))}{afterDisc < FREE_SHIP && ` · ${fmt(FREE_SHIP - afterDisc)} ${t.moreFree}`}</div>}
-      </>}
-      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer", color: C.mid }}><input type="checkbox" checked={saveInfo} onChange={e => setSaveInfo(e.target.checked)} />{t.save}</label>
-      <div style={{ background: "#FFF3E0", borderRadius: 8, padding: "10px 12px", marginTop: 14, marginBottom: 6, fontSize: 11, color: "#E65100", lineHeight: 1.6 }}>
-        <div style={{ fontWeight: 600, marginBottom: 6 }}>⚠️ {t.reserveNotice}</div>
-        <div style={{ color: C.mid }}>📋 <strong>{t.cancelPolicy}:</strong> {t.cancelText}</div>
-      </div>
-      {(() => { const phoneDigits = info.phone.replace(/\D/g, "");
-        const ok = deliveryMethod === "buena_park"
-          ? (info.name && phoneDigits.length === 10)
-          : deliveryMethod === "irvine"
-            ? (info.name && phoneDigits.length === 10 && info.addr && info.city && info.state)
-            : (info.name && phoneDigits.length === 10 && info.addr && info.city && info.state && info.zip);
-        return <button onClick={handleSubmitOrder} disabled={!ok || isSubmitting} style={{ ...B, width: "100%", padding: 14, marginTop: 16, fontSize: 15, background: (ok && !isSubmitting) ? C.pri : "#CCC", color: "#FFF", borderRadius: 14, opacity: (ok && !isSubmitting) ? 1 : .5, pointerEvents: (ok && !isSubmitting) ? "auto" : "none" }}>{isSubmitting ? "⏳" : t.submit}</button>; })()}
-    </div>}
+    {toast && <div role="status" style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: showNav ? 84 : detailView && !wide ? 98 : 28, zIndex: 40, background: "rgba(29,29,31,.86)", backdropFilter: C.blur, WebkitBackdropFilter: C.blur, color: C.wh, borderRadius: 999, padding: "12px 20px", fontSize: 14, fontWeight: 600, maxWidth: "calc(100vw - 32px)", boxSizing: "border-box", textAlign: "center" }}>{toast}</div>}
 
-    {/* ─── PAYMENT SCREEN (new order) ─── */}
-    {page === "cart" && step === 2 && order && !payingOrder && renderPaymentScreen(order.id, order.total, order.items, order._docId, false, order.deliveryMethod)}
-
-    {/* ─── PAYMENT SCREEN (from Orders tab) ─── */}
-    {payingOrder && renderPaymentScreen(payingOrder.orderNum, payingOrder.total, payingOrder.items, payingOrder._docId, true, payingOrder.deliveryMethod)}
-
-    {/* ─── PAID DONE ─── */}
-    {page === "cart" && step === 3 && <div style={{ padding: 20, paddingBottom: 100, textAlign: "center" }}>
-      <div style={{ fontSize: 60, marginBottom: 12, marginTop: 20 }}>✅</div>
-      <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 20, marginBottom: 12, color: C.pri }}>{lang === "en" ? "Payment Submitted!" : "결제가 접수되었습니다!"}</h2>
-      <div style={{ background: C.priL, borderRadius: 14, padding: "16px 24px", color: C.pri, fontSize: 14, fontWeight: 600, lineHeight: 1.7 }}>{t.paidOk}</div>
-      <button onClick={() => { setPage("shop"); setStep(0); setOrder(null); }} style={{ ...B, marginTop: 20, padding: "14px 40px", fontSize: 15, background: C.pri, color: "#FFF", borderRadius: 14 }}>🛍 {t.shopNow}</button>
-    </div>}
-
-    {/* ─── ORDERS (phone + name lookup) ─── */}
-    {page === "history" && !payingOrder && !editingOrder && <div style={{ padding: 16 }}>
-      <button onClick={() => setPage("shop")} style={{ ...B, background: "none", color: C.pri, padding: "0 0 14px", fontSize: 14 }}>{t.back}</button>
-      <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 20, marginBottom: 16 }}>📋 {t.history}</h2>
-      <div style={{ fontSize: 12, color: C.mid, marginBottom: 10 }}>{t.phoneLookup}</div>
-      <div style={{ marginBottom: 8 }}><input value={histPhone} onChange={e => setHistPhone(formatPhone(e.target.value))} placeholder="(123) 456-7890" style={{ width: "100%", border: `1px solid ${C.bdr}`, borderRadius: 8, padding: 10, fontSize: 13, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box" }} /></div>
-      <div style={{ marginBottom: 14 }}><input value={histName} onChange={e => setHistName(englishOnly(e.target.value).toUpperCase())} placeholder={t.lookupName} style={{ width: "100%", border: `1px solid ${C.bdr}`, borderRadius: 8, padding: 10, fontSize: 13, fontFamily: "'Nunito',sans-serif", boxSizing: "border-box" }} /></div>
-      {histOrders.length > 0 ? <div>{histOrders.map(o => {
-        const isPending = o.status === "pending_payment";
-        return <div key={o._docId || o.orderNum} style={{ background: C.card, borderRadius: 12, padding: 14, marginBottom: 10, border: `1px solid ${C.bdr}`, borderLeft: `4px solid ${STATUS_COLOR[o.status] || "#CCC"}` }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <div><span style={{ fontWeight: 800, fontSize: 15, color: C.pri }}>{o.orderNum}</span><span style={{ fontSize: 10, fontWeight: 700, padding: "3px 8px", borderRadius: 6, marginLeft: 8, background: `${STATUS_COLOR[o.status]}15`, color: STATUS_COLOR[o.status] }}>{STATUS_LABEL[lang][o.status] || o.status}</span></div>
-            <span style={{ fontWeight: 800, fontSize: 16 }}>${(o.total || 0).toFixed(2)}</span>
-          </div>
-          <div style={{ fontSize: 12, color: C.light, marginBottom: 6 }}>{getOrderDate(o)}</div>
-          {(o.items || []).map((it, i) => <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, padding: "2px 0" }}><span>{it.name} × {it.qty}</span><span style={{ fontWeight: 600 }}>${(it.price * it.qty).toFixed(2)}</span></div>)}
-          {o.trackingNum && <div onClick={() => { const n = o.trackingNum.trim().toUpperCase(); const u = n.startsWith("1Z") ? CARRIERS.ups + n : n.length >= 20 ? CARRIERS.usps + n : CARRIERS.fedex + n; window.open(u, "_blank"); }} style={{ marginTop: 8, fontSize: 12, color: C.pri, fontWeight: 600, cursor: "pointer", textDecoration: "underline" }}>📍 Tracking: {o.trackingNum} →</div>}
-          {isPending && <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-            <button onClick={() => { setPayingOrder(o); setPayMethod(null); setPayId(""); setStockError(null); }} style={{ ...B, flex: 1, padding: 10, fontSize: 12, background: "#27AE60", color: "#FFF" }}>💳 {t.pendingPay}</button>
-            <button onClick={() => { setAddingToOrder(o); setPage("shop"); setSearch(""); }} style={{ ...B, flex: 1, padding: 10, fontSize: 12, background: C.pri, color: "#FFF" }}>+ {t.addMoreItems}</button>
-            <button onClick={() => setEditingOrder(o)} style={{ ...B, flex: 1, padding: 10, fontSize: 12, background: "#3498DB", color: "#FFF" }}>✏️ {t.editOrder}</button>
-            <button onClick={() => handleDeleteOrder(o)} style={{ ...B, padding: 10, fontSize: 12, background: C.danger, color: "#FFF" }}>🗑</button>
-          </div>}
-        </div>; })}</div> : <div style={{ textAlign: "center", padding: "30px 0", color: C.light, fontSize: 14 }}>{(histPhone.replace(/\D/g, "").length >= 10 && histName.trim().length >= 1) ? t.none : (lang === "en" ? "Enter phone number and name" : "전화번호와 이름을 입력하세요")}</div>}
-      {/* Instagram contact */}
-      <div onClick={() => window.open(`https://instagram.com/${INSTA}`, "_blank")} style={{ marginTop: 20, textAlign: "center", cursor: "pointer", padding: "12px 0", borderTop: `1px solid ${C.bdr}` }}>
-        <span style={{ fontSize: 13, fontWeight: 700, color: "#C2185B" }}>📷 @{INSTA}</span>
-        <div style={{ fontSize: 11, color: C.light, marginTop: 2 }}>{t.contactUs}</div>
+    {showCancelPolicy && <div role="dialog" aria-modal="true" aria-label={t.cancelPolicy} onClick={() => setShowCancelPolicy(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.32)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: C.wh, borderRadius: 28, maxWidth: 420, width: "100%", padding: "26px 24px 22px", boxSizing: "border-box", boxShadow: "0 20px 60px rgba(0,0,0,.18)" }}>
+        <h2 style={{ ...H2, fontSize: 20 }}>{t.cancelPolicy}</h2>
+        <p style={{ fontSize: 15, lineHeight: 1.7, color: C.txt, margin: "12px 0 0" }}>{t.cancelText}</p>
+        <p style={{ fontSize: 14, lineHeight: 1.6, color: C.mid, margin: "10px 0 0" }}>{t.reserveNotice}</p>
+        <a href={`https://instagram.com/${INSTA}`} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 14, color: C.pri, fontWeight: 600, fontSize: 14, textDecoration: "none" }}>{t.contactUs} @{INSTA}</a>
+        <button type="button" onClick={() => setShowCancelPolicy(false)} style={{ ...BTN, width: "100%", marginTop: 20, padding: "14px 20px", fontSize: 15 }}>{t.close}</button>
       </div>
     </div>}
-
-    {/* ─── EDIT ORDER ─── */}
-    {page === "history" && editingOrder && <EditOrderPanel order={editingOrder} products={products} lang={lang} t={t} C={C} B={B} pName={pName} onClose={() => setEditingOrder(null)} onUpdate={handleUpdateOrder} onDelete={handleDeleteOrder} />}
-
-    {/* ─── BOTTOM TAB BAR ─── */}
-    <div className="novo-bottom-nav" style={{ position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 560, background: "#FFF", display: "flex", zIndex: 100, boxShadow: "0 -4px 20px rgba(0,0,0,.08)", borderRadius: "16px 16px 0 0", padding: "2px 0" }}>
-      {selProd && <button onClick={() => { setSelProd(null); setSelVariant(null); }} style={{ flex: 1, border: "none", background: "none", cursor: "pointer", padding: "10px 0 8px", display: "flex", flexDirection: "column", alignItems: "center", gap: 4, position: "relative", transition: "all .2s", color: C.pri, WebkitTapHighlightColor: "rgba(47,133,118,.15)" }}>
-        <div style={{ display: "inline-flex" }}><Icon name="chevronLeft" size={22} stroke={2.2} /></div>
-        <span style={{ fontSize: 10, fontWeight: 800, color: C.pri }}>{t.back}</span>
-      </button>}
-      {[{ k: "shop", i: "home", l: t.shop }, { k: "cart", i: "cart", l: t.cart, badge: cartN }, { k: "history", i: "list", l: t.history }].map(tab =>
-        <button key={tab.k} onClick={() => { setPage(tab.k); resetAll(); }} style={{ flex: 1, border: "none", background: "none", cursor: "pointer", padding: "10px 0 8px", display: "flex", flexDirection: "column", alignItems: "center", gap: 4, position: "relative", transition: "all .2s", color: !selProd && page === tab.k ? C.pri : C.light }}>
-          <div style={{ position: "relative", transition: "transform .2s", transform: !selProd && page === tab.k ? "scale(1.08)" : "scale(1)", display: "inline-flex" }}><Icon name={tab.i} size={22} stroke={!selProd && page === tab.k ? 2.2 : 1.8} />{tab.badge > 0 && <span style={{ position: "absolute", top: -6, right: -10, background: C.acc, color: "#FFF", borderRadius: "50%", width: 17, height: 17, fontSize: 9, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 1px 4px rgba(216,86,116,.4)" }}>{tab.badge}</span>}</div>
-          <span style={{ fontSize: 10, fontWeight: !selProd && page === tab.k ? 800 : 500, color: !selProd && page === tab.k ? C.pri : C.light }}>{tab.l}</span>
-          {!selProd && page === tab.k && <div style={{ position: "absolute", top: 0, left: "30%", right: "30%", height: 3, background: C.pri, borderRadius: "0 0 3px 3px" }} />}
-        </button>)}
-    </div>
   </div>;
 }
