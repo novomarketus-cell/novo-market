@@ -57,6 +57,8 @@ export const toMs = t => {
 export const isActive = o => !!o && ACTIVE.includes(o.status);
 // The order holds its products out of the sellable stock right now.
 export const holdsStock = o => isActive(o) && o.stockDeducted === true;
+// Money not received yet and the stock is held for it: the order card says so. Paid orders are sold, not held.
+export const isUnpaidHold = o => !!o && (o.status === "pending_payment" || o.status === "payment_submitted") && o.stockDeducted === true;
 // Unpaid, holding stock, and past the payment deadline.
 export const isOverdue = (o, now) => {
   if (!o || o.status !== "pending_payment" || o.stockDeducted !== true) return false;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { errKo, skipReasonKo, holdsStock, isOverdue, needsCleanup, cleanupKind, heldByOrders, ageText, toMs } from "../src/adminOrders.js";
+import { errKo, skipReasonKo, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, heldByOrders, ageText, toMs } from "../src/adminOrders.js";
 
 const NOW = 1_800_000_000_000;
 
@@ -74,4 +74,12 @@ test("toMs reads numbers, dates, Firestore timestamps and nothing else", () => {
   assert.equal(toMs({ seconds: 2 }), 2000);
   assert.equal(toMs("nope"), null);
   assert.equal(toMs(undefined), null);
+});
+
+test("the order card's hold notice shows only while the money has not been received", () => {
+  assert.equal(isUnpaidHold({ status: "pending_payment", stockDeducted: true }), true);
+  assert.equal(isUnpaidHold({ status: "payment_submitted", stockDeducted: true }), true);
+  for (const status of ["confirmed", "preparing", "shipped", "delivered", "cancelled"]) assert.equal(isUnpaidHold({ status, stockDeducted: true }), false, status);
+  assert.equal(isUnpaidHold({ status: "pending_payment", stockDeducted: false }), false);
+  assert.equal(isUnpaidHold({ status: "pending_payment" }), false);
 });

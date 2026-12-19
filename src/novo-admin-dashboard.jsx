@@ -12,7 +12,7 @@ import { adminGate, loginErrorMessage } from "./adminGate";
 import { adminApi, setAdminTokenSource } from "./api";
 import { csvCell, csvRow } from "./csv";
 import { stockDeltas } from "./stockDeltas";
-import { errKo, skipReasonKo, toMs, holdsStock, isOverdue, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
+import { errKo, skipReasonKo, toMs, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
 
 // MODULE-LEVEL CONSTANTS (never re-created)
 const STATUS = {
@@ -377,7 +377,7 @@ function AdminDashboard({onLogout}) {
     }catch(e){noti(`링크 새로 만들기 실패 — 변경되지 않았습니다. ${errKo(e)}`,true);}finally{delete busyIds.current[o._docId];}};
   const confirmCancel=o=>{const held=o.stockDeducted===true;if(window.confirm(`${o.orderNum} 주문을 취소하시겠습니까? ${held?"잡아 두었던 재고가 되돌아갑니다.":o.stockDeducted===false?"이 주문은 재고를 잡고 있지 않아 재고는 그대로입니다.":"예전 주문이라 재고가 빠졌는지 기록이 없으면 취소되지 않을 수 있습니다."}`))handleOrderAction(o,"cancel",`${o.orderNum} → 취소`);};
   const renderOrder=o=>{
-    const created=toMs(o.createdAt);const dl=toMs(o.payDeadline);const holds=holdsStock(o);const late=isOverdue(o,now);
+    const created=toMs(o.createdAt);const dl=toMs(o.payDeadline);const holds=isUnpaidHold(o);const late=isOverdue(o,now);
     const tag=(txt,bg,fg)=><span style={{fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:6,background:bg,color:fg}}>{txt}</span>;
     return <div key={o._docId||o.orderNum} style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:10,border:`1px solid ${C.border}`,borderLeft:`4px solid ${STATUS[o.status]?.color||"#CCC"}`}}>
       <div style={{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
