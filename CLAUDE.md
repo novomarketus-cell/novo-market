@@ -18,19 +18,21 @@ React와 Firebase를 기반으로 한 아기 음식/이유식 전문 이커머�
 - **Font:** 고객 페이지는 본문에 `Pretendard`(상수 `FT`), 제목·가격에 나눔스퀘어라운드(`NV Round`, 상수 `FD`)를 씁니다. 두 폰트 모두 `src/styles.css`에서 불러옵니다. 관리자 페이지는 인라인 `DM Sans`, `DM Serif Display`.
 
 ## 3. Core Business Logic (절대 임의로 수정하지 말 것)
-1. **결제 및 재고 차감 로직 (Deferred Payment):**
-   - 즉시 결제(PG 연동)가 아닌 **Venmo, Zelle, Cash 무통장 입금 방식**입니다.
-   - 주문 생성(`handleSubmitOrder`) 시 재고를 즉시 차감하지 않습니다. 상태는 `pending_payment`가 됩니다.
-   - 고객이 송금 정보를 입력하고 **"I Paid" 버튼을 누를 때(`handlePaid`)** 실제 재고(stock)가 차감되며, 상태가 `payment_submitted`로 변경됩니다.
+1. **결제 및 재고 로직 (Deferred Payment, 서버가 주문과 재고를 관리):**
+   - 즉시 결제(PG 연동)가 아닌 **Venmo, Zelle 송금 방식**입니다(현금 없음).
+   - 주문은 브라우저가 직접 쓰지 않고 서버(`api/order.js` → `server/store.js`, 규칙은 `server/lifecycle.js`)가 만듭니다. **주문을 만들 때 서버가 재고를 잡아 둡니다**(`stockDeducted: true`). 상태는 `pending_payment`가 됩니다.
+   - 고객이 **"송금했어요"(`orderApi("paid")`)를 눌러도 재고는 바뀌지 않고**, 상태만 `payment_submitted`로 바뀝니다. 잡아 둔 재고는 주문이 취소될 때만 돌아가며, 기한(24시간)이 지나도 자동으로 풀지 않고 사장님이 확인한 뒤 취소합니다.
+   - 주문은 비밀 링크(`/o/<토큰>`)로만 봅니다. 이 기기에서 한 주문의 토큰만 기기에 기억하며(`/orders`), 전화번호+이름으로 주문을 조회하는 기능은 없습니다. 주문 수정·취소도 서버가 판단합니다(`orderApi("edit")`, `orderApi("cancel")`).
 2. **배송 정책 (Delivery Methods):**
-   - `delivery` (일반 택배): 우편번호(ZIP) 기반 배송비 계산 (`getShipCost` 함수).
-   - `irvine` (얼바인 배달): 무료. 게이트 코드(Gate Code) 입력란 활성화.
-   - `buena_park` (부에나파크 픽업): 무료. 캐시(Cash) 결제 옵션 활성화. 주소 입력란 숨김.
-   - 150달러(`FREE_SHIP`) 이상 구매 시 무료 배송.
+   - `delivery` (일반 택배): 우편번호(ZIP) 기반 배송비 계산 (`getShipCost` 함수, `src/shipping.js`).
+   - `irvine` (얼바인 배달): 무료. 게이트 코드(Gate Code) 입력란 활성화. (공개 화면에서는 보이지 않고, 서버와 관리자 화면이 계속 받음)
+   - `buena_park` (부에나파크 픽업): 무료. 주소 입력란 숨김. 이 경우도 Venmo/Zelle로 미리 결제합니다(현금 없음).
+   - 150달러(`FREE_SHIP`) 이상 구매 시 무료 배송(할인 후 금액 기준).
 3. **가격 계산 (Pricing):**
    - 일반 가격(`price`), 세일 가격(`salePrice`), 수량별 할인 가격(`tiered`)이 존재합니다.
    - 가격 계산 시 반드시 제공된 헬퍼 함수 `basePrice()`와 `tieredPrice()`를 사용하세요. 두 함수는 `src/pricing.js`에 있습니다.
    - 장바구니·주문 줄의 단가는 `lineUnitPrice(product, line, lines)`로 계산합니다. 상품에 `mixMatch: true`가 있으면 같은 상품의 옵션(맛) 수량을 합쳐 할인 구간을 정합니다. 테스트: `npm test`.
+   - **주문 금액(상품 합계·쿠폰 할인·배송비·합계)은 `computeTotals()`(`src/totals.js`)로만 계산합니다.** 서버가 주문을 만들고 고칠 때 쓰는 함수이며, 고객 화면의 미리보기도 같은 함수를 씁니다(배송비 규칙은 `src/shipping.js`). 퍼센트 쿠폰의 값 10은 10%이고, 쿠폰 최소 주문액을 확인합니다. 화면에서 따로 금액을 계산하지 마세요.
 
 ## 4. Claude 코딩 가이드라인
 - **Do not break existing flow:** 기존의 `useEffect` 구독 모델이나 Firebase CRUD 함수 명칭을 임의로 변경하지 마세요.
