@@ -6,6 +6,7 @@ React와 Firebase를 기반으로 한 아기 음식/이유식 전문 이커머�
 ## 1. Tech Stack
 - **Frontend:** React (Functional Components, Hooks), Vite 빌드 (`npm run dev` / `npm run build` → `dist`)
 - **Backend & DB:** Firebase 프로젝트 `novo-market-us` (Firestore, Storage, Auth) - `src/firebase.js`에서 함수를 import 하여 사용
+- **서버:** Vercel 서버 함수 `api/`(`api/order.js` 손님용, `api/admin.js` 관리자용) + `server/`(firebase-admin, 트랜잭션 저장소 `server/store.js`, 계산 `server/lifecycle.js`). 브라우저 쪽 호출은 `src/api.js`. 열쇠는 Vercel 환경 변수 `FIREBASE_SERVICE_ACCOUNT`(`VITE_` 접두사 금지). 개발 중에는 `npm run dev:emu`의 Vite가 같은 포트에서 `/api`를 에뮬레이터로 처리합니다. 테스트: `npm test`(순수), `npm run test:emu`, `npm run test:rules`(둘은 에뮬레이터라 Java 필요).
 - **Styling:** 외부 CSS 프레임워크(Tailwind 등)를 사용하지 않고 **Inline CSS** 사용. 예외로 `src/styles.css`에 전역 스타일, 폰트, 눌림·포커스 효과가 있습니다. 고객 페이지의 데스크톱 레이아웃은 컴포넌트 안에서 `useWidth()`로 나눕니다(`wide` = 960px 이상).
 - **Icons:** 아이콘 라이브러리를 쓰지 않습니다. 관리자 페이지는 **Emoji**, 고객 페이지는 파일 안의 인라인 SVG 세트(`Ico` + `I.home`, `I.bag` 등)를 씁니다.
 
