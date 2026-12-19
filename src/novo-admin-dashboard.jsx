@@ -308,7 +308,7 @@ function AdminDashboard({onLogout}) {
       const r=await runOrder(o,orderAction,payload);
       if(!r.ok){noti(`${o.orderNum||"주문"} 처리 실패 — 변경되지 않았습니다. ${errKo(r.error)}`,true);return;}
       const held=o.stockDeducted===true;
-      const note=orderAction==="cancel"?(held?" · 재고 되돌림":" · 재고는 원래 잡혀 있지 않았어요"):orderAction==="confirm"&&o.stockDeducted===false?" · 재고를 새로 잡음":orderAction==="revive"||orderAction==="hold"?" · 재고를 다시 잡음":"";
+      const note=orderAction==="cancel"?(held?" · 재고 되돌림":" · 재고는 원래 잡혀 있지 않았어요"):orderAction==="confirm"&&o.stockDeducted===false?" · 재고를 새로 잡음":orderAction==="revive"?" · 재고를 다시 잡음":"";
       noti(`→ ${label}${note}`);
     }finally{delete busyIds.current[o._docId];}
   };
