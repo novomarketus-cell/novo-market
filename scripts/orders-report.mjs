@@ -40,7 +40,7 @@ export function summarizeOrders(orders, now = new Date()) {
         for (const it of items || []) {
           if (typeof it?.qty !== "number" || !Number.isFinite(it.qty)) continue;
           const variant = typeof it.variant === "string" && it.variant ? it.variant : null;
-          const key = JSON.stringify([it.productId ?? null, variant]);
+          const key = JSON.stringify([it.id ?? it.productId ?? null, variant]);
           held[key] = (held[key] || 0) + it.qty;
         }
     }

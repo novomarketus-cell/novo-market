@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { summarizeOrders } from "../scripts/orders-report.mjs";
 
 const NOW = new Date("2026-12-19T12:00:00Z");
-const line = (productId, qty, variant) => (variant ? { productId, qty, variant } : { productId, qty });
+// Order lines carry the product id in `id` (cart lines use `productId`); the report must read the order shape.
+const line = (id, qty, variant) => (variant ? { id, qty, variant } : { id, qty });
 const order = (status, stockDeducted, items = [line("p1", 1)], extra = {}) => {
   const o = { status, items, createdAt: { seconds: 1766000000 }, ...extra };
   if (stockDeducted !== "missing") o.stockDeducted = stockDeducted;
