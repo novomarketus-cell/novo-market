@@ -5,8 +5,10 @@ import {
   assertSucceeds,
   assertFails,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection } from "firebase/firestore";
+import { setLogLevel, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection } from "firebase/firestore";
 import { ref, uploadBytes, getBytes } from "firebase/storage";
+
+setLogLevel("error");
 
 let env, anon, user, admin;
 const bytes = () => new Uint8Array([1, 2, 3]);
@@ -62,6 +64,16 @@ t("anon updates stock only", async () => {
 t("anon updates variants only", async () => {
   await assertSucceeds(
     updateDoc(doc(asAnon(), "products/p1"), { variants: [{ label: "A", price: 9, stock: 2 }] }),
+  );
+});
+
+t("signed-in non-admin updates stock only", async () => {
+  await assertSucceeds(updateDoc(doc(asUser(), "products/p1"), { stock: 4 }));
+});
+
+t("signed-in non-admin updates variants only", async () => {
+  await assertSucceeds(
+    updateDoc(doc(asUser(), "products/p1"), { variants: [{ label: "A", price: 9, stock: 2 }] }),
   );
 });
 

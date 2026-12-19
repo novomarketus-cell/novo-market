@@ -2,7 +2,7 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function isAdmin() {
-      return request.auth != null && request.auth.token.admin == true;
+      return request.auth != null && 'admin' in request.auth.token && request.auth.token.admin == true;
     }
     match /products/{allPaths=**} {
       allow read: if true;
