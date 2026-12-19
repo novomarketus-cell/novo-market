@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { basePrice, tieredPrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty, pickVariant, bundlePrices } from "../src/pricing.js";
+import { basePrice, tieredPrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty, pickVariant, bundlePrices, isUnpricedOption, hasUnpricedOption, isUnpricedLine } from "../src/pricing.js";
 
 // Fixtures shaped like the live products (아이국수, 당근구마/비트구마, a plain tiered product)
 const noodle = { id: "pN", price: 8.5, sale: false, salePrice: 0, mixMatch: true,
@@ -99,4 +99,47 @@ test("bundlePrices lists totals from the minimum up to the last tier", () => {
   ]);
   assert.deepEqual(bundlePrices(plain), [{ qty: 1, total: 15 }, { qty: 2, total: 30 }, { qty: 3, plus: true, unit: 13.5 }]);
   assert.deepEqual(bundlePrices({ price: 5 }), []);
+});
+
+// A product with some priced and some unpriced options; the rest are the cases that must stay untouched.
+const partial = { id: "pX", price: 0, variants: [{ label: "A", price: 5, stock: 3 }, { label: "B", price: 0, stock: 3 }, { label: "C", stock: 3 }, { label: "D", price: "", stock: 3 }, { label: "E", price: "abc", stock: 3 }, { label: "F", price: -1, stock: 3 }, { label: "G", price: "7.5", stock: 3 }] };
+
+test("isUnpricedOption flags only unpriced options of a partly priced product", () => {
+  assert.equal(isUnpricedOption(partial, "A"), false);
+  assert.equal(isUnpricedOption(partial, "G"), false); // numeric text is a price
+  for (const l of ["B", "C", "D", "E", "F"]) assert.equal(isUnpricedOption(partial, l), true, l);
+  assert.equal(isUnpricedOption(partial, partial.variants[1]), true); // option object works too
+  assert.equal(isUnpricedOption(partial, "nope"), false); // unknown label
+  assert.equal(isUnpricedOption(partial, undefined), false);
+});
+
+test("isUnpricedOption leaves other products alone", () => {
+  const allBlank = { id: "q", price: 9, variants: [{ label: "A" }, { label: "B", price: 0 }] };
+  const zeroNoOpts = { id: "z", price: 0 };
+  const emptyOpts = { id: "e", price: 0, variants: [] };
+  assert.equal(isUnpricedOption(allBlank, "A"), false);
+  assert.equal(isUnpricedOption(allBlank, "B"), false);
+  assert.equal(isUnpricedOption(zeroNoOpts, "A"), false);
+  assert.equal(isUnpricedOption(emptyOpts, "A"), false);
+  assert.equal(isUnpricedOption(null, "A"), false);
+  for (const p of [noodle, goguma]) for (const v of p.variants) assert.equal(isUnpricedOption(p, v), false);
+  assert.equal(isUnpricedOption(goguma, "비트구마 "), false);
+});
+
+test("hasUnpricedOption and isUnpricedLine", () => {
+  assert.equal(hasUnpricedOption(partial), true);
+  assert.equal(hasUnpricedOption(noodle), false);
+  assert.equal(hasUnpricedOption(plain), false);
+  assert.equal(hasUnpricedOption({ id: "z", price: 0 }), false);
+  assert.equal(isUnpricedLine(partial, { id: "pX__B", productId: "pX", variant: "B", qty: 1 }), true);
+  assert.equal(isUnpricedLine(partial, { id: "pX__A", productId: "pX", variant: "A", qty: 1 }), false);
+  assert.equal(isUnpricedLine(partial, { id: "pX", qty: 1 }), false); // order line without an option
+  assert.equal(isUnpricedLine(plain, { id: "pP", qty: 1 }), false);
+});
+
+test("the new checks do not change existing price results", () => {
+  assert.equal(lineUnitPrice(noodle, { id: "pN", variant: "일반맛", qty: 3 }, [{ id: "pN", variant: "일반맛", qty: 3 }]), 8);
+  assert.equal(basePrice({ price: 0 }), 0);
+  assert.equal(unitPriceAt(partial, "A", 1), 5);
+  assert.equal(unitPriceAt(partial, "B", 1), 0); // unchanged: the guard lives in the page, not in the price math
 });

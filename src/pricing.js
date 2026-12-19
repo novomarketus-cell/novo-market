@@ -62,3 +62,23 @@ export const bundlePrices = product => {
   out.push({ qty: last, plus: true, unit: unitPriceAt(product, undefined, last) });
   return out;
 };
+
+// An option price counts only when it is a number above 0 (blank, 0, negative and text do not).
+const validOptionPrice = x => (typeof x === "number" || (typeof x === "string" && x.trim() !== "")) && Number.isFinite(Number(x)) && Number(x) > 0;
+
+// Unbuyable option: the product has options and at least one of them has a price above 0, but this one has none.
+// A product whose options are all unpriced is left alone (that is not "partly priced"), and so is any product without options.
+// `variant` is an option object or its label; an unknown label is not flagged.
+export const isUnpricedOption = (product, variant) => {
+  const label = typeof variant === "string" ? variant : variant && variant.label;
+  const vs = product && product.variants;
+  if (!label || !vs || !vs.length) return false;
+  const v = vs.find(x => x.label === label);
+  return !!v && vs.some(x => validOptionPrice(x.price)) && !validOptionPrice(v.price);
+};
+
+// True when any option of the product is unbuyable by the rule above.
+export const hasUnpricedOption = product => !!(product && product.variants && product.variants.some(v => isUnpricedOption(product, v)));
+
+// A cart or order line that sits on an unbuyable option of its (live) product.
+export const isUnpricedLine = (product, line) => !!(line && line.variant) && isUnpricedOption(product, line.variant);
