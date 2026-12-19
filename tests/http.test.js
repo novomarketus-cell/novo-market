@@ -80,7 +80,13 @@ test("vercelHandler refuses other methods, other content types, bad JSON and hug
   assert.equal((await run(h, { headers: { "content-type": "application/jsonp" } })).status, 415);
   assert.deepEqual((await run(h, { body: "{oops" })).body, { error: "bad_input" });
   assert.equal((await run(h, { body: JSON.stringify({ a: "x".repeat(70000) }) })).status, 413);
+  // Vercel hands over a body it already parsed: the limit still applies.
+  assert.equal((await run(h, { body: null, parsed: { a: "x".repeat(70000) } })).status, 413);
+  assert.equal((await run(h, { body: null, parsed: JSON.stringify({ a: "x".repeat(70000) }) })).status, 413);
+  // Multi-byte characters count as bytes.
+  assert.equal((await run(h, { body: null, parsed: { a: "가".repeat(30000) } })).status, 413);
   assert.equal(called, 0);
+  assert.equal((await run(h, { body: null, parsed: { a: "x".repeat(1000) } })).status, 200);
 });
 
 test("NOT_CONFIGURED becomes 503 not_configured; anything else is 500 and only the error kind is logged", async () => {

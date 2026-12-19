@@ -30,7 +30,12 @@ class BodyError extends Error {
 }
 
 const readBody = async req => {
-  if (req.body !== undefined) return typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+  // Vercel may hand over a body it already read and parsed: the size limit still applies.
+  if (req.body !== undefined) {
+    const text = typeof req.body === "string" ? req.body : JSON.stringify(req.body) ?? "";
+    if (Buffer.byteLength(text, "utf8") > MAX_BODY) throw new BodyError(413, "too_large");
+    return typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+  }
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {

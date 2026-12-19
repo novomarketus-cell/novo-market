@@ -8,6 +8,12 @@ import { getDb as defaultGetDb, getAdminAuth as defaultGetAuth } from "../server
 import { vercelHandler, reply, errorBody } from "../server/http.js";
 import { adminAction, adjustStock, applyTracking } from "../server/store.js";
 
+// Token problems that mean "sign in again" (401). Anything else is re-thrown.
+const BAD_TOKEN = new Set([
+  "auth/id-token-revoked", "auth/user-disabled", "auth/id-token-expired", "auth/user-not-found",
+  "auth/argument-error", "auth/invalid-id-token",
+]);
+
 const bearer = headers => {
   const m = /^Bearer\s+(\S+)$/i.exec(String(headers?.authorization || "").trim());
   return m ? m[1] : null;
@@ -19,9 +25,11 @@ export const createAdminHandler = ({ getDb, getAuth }) => async ({ body, headers
   const auth = getAuth(); // NOT_CONFIGURED surfaces here, before the token is judged
   let claims;
   try {
-    claims = await auth.verifyIdToken(idToken);
-  } catch {
-    return { status: 401, body: errorBody("unauthorized") };
+    // true: also refuse a token whose sessions were revoked or whose account is disabled.
+    claims = await auth.verifyIdToken(idToken, true);
+  } catch (e) {
+    if (BAD_TOKEN.has(e && e.code)) return { status: 401, body: errorBody("unauthorized") };
+    throw e; // e.g. missing permission to read the account: a server problem, not a bad token (500)
   }
   if (claims.admin !== true) return { status: 403, body: errorBody("forbidden") };
   if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: errorBody("bad_input") };

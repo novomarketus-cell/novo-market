@@ -174,7 +174,33 @@ test("admin stock: below zero is 409 would_go_negative; a positive delta returns
 test("admin tracking ships a confirmed order and lists a skipped one", async () => {
   await seedOrder({ orderNum: "NM-77", status: "confirmed", stockDeducted: true });
   const r = await admin({ action: "tracking", rows: [{ orderNum: "NM-77", trackingNum: "1Z1" }, { orderNum: "NM-78", trackingNum: "1Z2" }] }, adminToken);
-  assert.deepEqual(r, { status: 200, body: { matched: 1, skipped: [{ orderNum: "NM-78", reason: "not_found" }] } });
+  assert.deepEqual(r, { status: 200, body: { matched: [{ orderNum: "NM-77", kind: "shipped" }], skipped: [{ orderNum: "NM-78", reason: "not_found" }] } });
+});
+
+// An admin whose sessions were revoked, or whose account was disabled, is refused with a token issued before.
+const freshAdmin = async email => {
+  const auth = getAdminAuth();
+  try { await auth.deleteUser((await auth.getUserByEmail(email)).uid); } catch { /* not there yet */ }
+  const u = await auth.createUser({ email, password: PASSWORD });
+  await auth.setCustomUserClaims(u.uid, { admin: true });
+  const token = await idTokenFor(email, PASSWORD);
+  return { uid: u.uid, token };
+};
+const stockReq = { action: "stock", productId: "puff", delta: 1 };
+
+test("admin endpoint: a revoked admin token is 401", async () => {
+  const { uid, token } = await freshAdmin("api-revoked@example.test");
+  assert.equal((await admin(stockReq, token)).status, 200);
+  // Revocation is compared in whole seconds: let the token's second pass first.
+  await new Promise(r => setTimeout(r, 1100));
+  await getAdminAuth().revokeRefreshTokens(uid);
+  assert.deepEqual(await admin(stockReq, token), { status: 401, body: { error: "unauthorized" } });
+});
+
+test("admin endpoint: a disabled admin account is 401", async () => {
+  const { uid, token } = await freshAdmin("api-disabled@example.test");
+  await getAdminAuth().updateUser(uid, { disabled: true });
+  assert.deepEqual(await admin(stockReq, token), { status: 401, body: { error: "unauthorized" } });
 });
 
 test("request without content-type json is 415", async () => {
