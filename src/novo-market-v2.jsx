@@ -48,7 +48,9 @@ const INSTA = "novo_market_us";
 
 const genId = () => { const ts = Date.now().toString(36).toUpperCase(); const r = Math.random().toString(36).substring(2, 6).toUpperCase(); return `NM-${ts}-${r}`; };
 const formatPhone = (val) => {
-  const digits = val.replace(/\D/g, "").slice(0, 10);
+  let digits = val.replace(/\D/g, "");
+  if (digits.length > 10 && digits[0] === "1") digits = digits.slice(1); // autofill may add the US country code (+1)
+  digits = digits.slice(0, 10);
   if (!digits.length) return "";
   if (digits.length <= 3) return `(${digits}`;
   if (digits.length <= 6) return `(${digits.slice(0,3)}) ${digits.slice(3)}`;
@@ -380,7 +382,7 @@ function Gallery({ media, name, fallback, dim, t }) {
 }
 
 /* ─── EditOrderPanel ─── */
-function EditOrderPanel({ order, products, lang, t, pName, onClose, onUpdate, onDelete }) {
+function EditOrderPanel({ order, products, lang, t, pName, onClose, onUpdate, onDelete, langSlot }) {
   const [editItems, setEditItems] = useState((order.items || []).map(it => {
     const pd = products.find(p => p.id === it.id);
     return { ...it, nameEn: pd?.nameEn, nameKo: pd?.nameKo, tiered: pd?.tiered, price: pd ? basePrice(pd) : it.price };
@@ -393,6 +395,7 @@ function EditOrderPanel({ order, products, lang, t, pName, onClose, onUpdate, on
     <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px 0 18px" }}>
       {roundBtn(I.back, onClose, t.backToOrders)}
       <h1 style={{ ...H1, fontSize: 23, flex: 1 }}>{t.orderEditing}</h1>
+      {langSlot}
     </div>
     <div style={{ fontSize: 13.5, color: C.mid, margin: "-6px 2px 16px" }}>{t.orderNum} <strong style={{ color: C.ink }}>{order.orderNum}</strong></div>
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -779,11 +782,16 @@ export default function NovoMarket() {
   const openDetail = p => {
     listScroll.current = window.scrollY;
     setSelProd(p.id);
-    setSelVariant(p.mixMatch ? null : (p.variants || []).find(v => (v.stock ?? 0) > 0) || null);
+    setSelVariant(null); // the customer picks the flavor/size; nothing is chosen for them
     setDescOpen(false);
   };
   const closeDetail = () => { setSelProd(null); setSelVariant(null); };
-  const openSearch = () => { setFilter("all"); setBrandFilter("all"); goPage("shop"); setTimeout(() => { const el = document.getElementById("nv-search"); if (el) el.focus(); }, 60); };
+  const focusSearch = () => setTimeout(() => { const el = document.getElementById("nv-search"); if (el) el.focus(); }, 60);
+  const openSearch = () => {
+    // While adding items to an existing order, stay in that mode and use its own search box
+    if (addingToOrder) { window.scrollTo(0, 0); focusSearch(); return; }
+    setFilter("all"); setBrandFilter("all"); goPage("shop"); focusSearch();
+  };
   const copy = txt => { try { if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {}); } catch (e) { /* clipboard not allowed */ } setToast(t.copied); };
   const pName2 = p => (lang === "en" ? p.nameKo : p.nameEn);
   const safeTags = p => (p.tags || []).map(x => x.label).filter(l => SAFE_TAGS.includes(l));
@@ -1199,7 +1207,7 @@ export default function NovoMarket() {
 
   /* ─── Shop: adding to an existing order ─── */
   const renderAdding = () => {
-    const list = activeProducts.filter(p => p.stock > 0 && (!search || [p.nameKo, p.nameEn, p.brand, ...(p.tags || []).map(x => x.label)].filter(Boolean).some(f => f.toLowerCase().includes(search.toLowerCase()))));
+    const list = activeProducts.filter(p => p.stock > 0 && basePrice(p) > 0 && (!search || [p.nameKo, p.nameEn, p.brand, ...(p.tags || []).map(x => x.label)].filter(Boolean).some(f => f.toLowerCase().includes(search.toLowerCase()))));
     return (
       <div style={wrap}>
         {topBar(t.addMoreItems, () => goPage("history"))}
@@ -1241,9 +1249,10 @@ export default function NovoMarket() {
     const askBtn = <a href={`https://instagram.com/${INSTA}`} target="_blank" rel="noreferrer" style={{ ...BTN, display: "block", textDecoration: "none" }}>{t.askPriceBtn}</a>;
 
     // Single product or one option: price, sale, stock
-    const vp = sv ? Number(sv.price) : bp; const origP = sv ? Number(sv.origPrice || p.price) : p.price; const isSale = sv ? (sv.origPrice && Number(sv.price) < Number(sv.origPrice)) : p.sale;
+    // Before an option is picked, show the product's starting price (same as the list card), not "ask for price"
+    const vp = sv ? Number(sv.price) : hasVars(p) ? priceOf(p) : bp; const origP = sv ? Number(sv.origPrice || p.price) : p.price; const isSale = sv ? (sv.origPrice && Number(sv.price) < Number(sv.origPrice)) : p.sale;
     const salePct = isSale && origP > 0 && vp < origP ? Math.round((1 - vp / origP) * 100) : 0;
-    const stk = sv ? (sv.stock ?? p.stock) : p.stock;
+    const stk = sv ? (sv.stock ?? p.stock) : hasVars(p) ? 0 : p.stock; // "N left" only for the chosen option
     const cartId = sv ? `${p.id}__${sv.label}` : p.id; const ic2 = cart.find(c => c.id === cartId);
     const needsVariant = hasVars(p) && !sv;
     const isSoldOut = hasVars(p) ? (sv ? (sv.stock ?? 0) <= 0 : so) : (p.stock ?? 1) <= 0;
@@ -1275,7 +1284,7 @@ export default function NovoMarket() {
 
     return (
       <div style={wrap}>
-        {topBar(null, closeDetail, !wide && roundBtn(I.bag, () => goPage("cart"), t.cart, cartN))}
+        {topBar(null, closeDetail, !wide && <span style={{ display: "flex", alignItems: "center", gap: 8 }}>{langPill}{roundBtn(I.bag, () => goPage("cart"), t.cart, cartN)}</span>)}
         <div style={{ display: wide ? "grid" : "block", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 460px)", gap: 56, alignItems: "start" }}>
           <div style={wide ? { position: "sticky", top: 130 } : {}}>
             <Gallery key={p.id} media={p.media} name={nm} dim={so} t={t} fallback={
@@ -1513,7 +1522,7 @@ export default function NovoMarket() {
         : (info.name && phoneDigits.length === 10 && info.addr && info.city && info.state && info.zip);
     return (
       <div style={wrap}>
-        {topBar(t.info, () => { setStep(0); window.scrollTo(0, 0); })}
+        {topBar(t.info, () => { setStep(0); window.scrollTo(0, 0); }, !wide && langPill)}
         <div style={{ display: wide ? "grid" : "block", gridTemplateColumns: "minmax(0, 1fr) 380px", gap: 48, alignItems: "start" }}>
           <div>
             <h2 style={{ ...H2, margin: "0 2px 10px" }}>{t.howGet}</h2>
@@ -1543,7 +1552,7 @@ export default function NovoMarket() {
                 {deliveryMethod === "irvine" && field("gateCode", t.gateCode, "#1234")}
                 <div style={{ display: "grid", gridTemplateColumns: deliveryMethod === "delivery" ? "2fr 1fr 1.3fr" : "2fr 1fr", gap: 8 }}>
                   {field("city", t.city, "LOS ANGELES", "address-level2")}
-                  {field("state", t.state, "CA", "address-level1")}
+                  {field("state", t.state, "CA")}
                   {deliveryMethod === "delivery" && field("zip", t.zipShort, "90001", "postal-code")}
                 </div>
               </>
@@ -1579,7 +1588,7 @@ export default function NovoMarket() {
     );
     return (
       <div style={narrow}>
-        {topBar(isFromHistory ? t.payFirst : t.payTitle, goBack)}
+        {topBar(isFromHistory ? t.payFirst : t.payTitle, goBack, !wide && langPill)}
         <div style={{ background: C.priL, borderRadius: 28, padding: "26px 26px 24px" }}>
           <div style={{ fontSize: 13.5, color: C.priD, fontWeight: 600 }}>{t.amt}</div>
           <div style={{ ...NUM, fontSize: 40, marginTop: 6, color: C.ink }}>{fmt(orderTotal || 0)}</div>
@@ -1622,7 +1631,8 @@ export default function NovoMarket() {
   };
 
   const renderDone = () => (
-    <div style={{ ...narrow, paddingTop: 60, display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
+    <div style={{ ...narrow, paddingTop: wide ? 60 : 0, display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
+      {!wide && <div style={{ alignSelf: "stretch", display: "flex", justifyContent: "flex-end", padding: "14px 0 30px" }}>{langPill}</div>}
       <span style={{ width: 88, height: 88, borderRadius: 44, background: C.priL, color: C.pri, display: "flex", alignItems: "center", justifyContent: "center" }}><Ico size={40} sw={2.6}>{I.check}</Ico></span>
       <h1 style={{ ...H1, marginTop: 24 }}>{t.paidOk}</h1>
       <p style={{ fontSize: 15, color: C.mid, lineHeight: 1.6, margin: "10px 0 26px", maxWidth: 340 }}>{t.doneSub}</p>
@@ -1725,7 +1735,7 @@ export default function NovoMarket() {
       {payingOrder && renderPaymentScreen(payingOrder.orderNum, payingOrder.total, payingOrder.items, payingOrder._docId, true, payingOrder.deliveryMethod)}
       {page === "cart" && step === 3 && renderDone()}
       {page === "history" && !payingOrder && !editingOrder && renderHistory()}
-      {page === "history" && editingOrder && <EditOrderPanel order={editingOrder} products={products} lang={lang} t={t} pName={pName} onClose={() => setEditingOrder(null)} onUpdate={handleUpdateOrder} onDelete={handleDeleteOrder} />}
+      {page === "history" && editingOrder && <EditOrderPanel order={editingOrder} products={products} lang={lang} t={t} pName={pName} onClose={() => setEditingOrder(null)} onUpdate={handleUpdateOrder} onDelete={handleDeleteOrder} langSlot={!wide && langPill} />}
     </main>
     {listPage && loaded && footer}
     {nav}
