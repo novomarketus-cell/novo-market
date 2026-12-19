@@ -40,7 +40,8 @@ export const viewFromEntry = nv => {
 // What to do with browser history when the on-screen view becomes `next`. cur is the current entry's state.nv (or null on the first call).
 //   none     the entry already shows this view (we got here through back/forward)
 //   back     `next` is the screen the customer came from: go back one entry instead of stacking another copy
-//   replace  swap the current entry: the first entry, a view that must not be returned to (payment/done after an order, the placed order's page),
+//   replace  swap the current entry: the first entry, a view that must not be returned to (payment/done after an order, the page of the order just placed from the checkout),
+//            (an order opened from the orders list is a new entry, so Back returns to the list),
 //            a product opened by link and then closed (nothing to go back to inside the site), or `forceReplace`
 //   push     a new entry
 // entry is the state.nv to store for replace/push; url is the address bar value.
@@ -51,7 +52,7 @@ export const planHistory = (cur, next, { forceReplace = false } = {}) => {
   if (cur && cur.key === key) return { action: "none" };
   const entry = prev => ({ key, page: n.page, step: n.step, sel: n.sel, prev });
   if (!cur) return { action: "replace", entry: entry(null), url };
-  if (forceReplace || (n.page === "cart" && n.step >= 2) || n.page === "order") return { action: "replace", entry: entry(cur.prev ?? null), url };
+  if (forceReplace || (n.page === "cart" && n.step >= 2) || (n.page === "order" && cur.page === "cart")) return { action: "replace", entry: entry(cur.prev ?? null), url };
   if (cur.prev === key) return { action: "back" };
   if (cur.sel && !n.sel && !cur.prev) return { action: "replace", entry: entry(null), url };
   return { action: "push", entry: entry(cur.key), url };

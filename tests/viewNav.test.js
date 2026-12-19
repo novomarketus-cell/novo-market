@@ -95,3 +95,12 @@ test("planHistory: showing a placed order swaps the checkout entry, and leaving 
   assert.equal(planHistory(onOrder, V("cart", 0)).action, "back");
   assert.equal(planHistory(onOrder, V("shop")).action, "push");
 });
+
+test("planHistory: an order opened from the orders list is a new entry, so Back returns to the list", () => {
+  const list = entryOf(V("history"), null);
+  const p = planHistory(list, V("order", 0, TOK));
+  assert.equal(p.action, "push");
+  assert.equal(p.url, `/o/${TOK}`);
+  const onOrder = entryOf(V("order", 0, TOK), "history|0|");
+  assert.deepEqual(planHistory(onOrder, V("history")), { action: "back" });
+});
