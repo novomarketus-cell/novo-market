@@ -99,7 +99,7 @@ export function subscribeProducts(callback) {
       id: doc.id,
       ...doc.data(),
     }));
-    callback(products);
+    callback(products, { fromCache: snapshot.metadata.fromCache }); // fromCache + empty means the server could not be reached
   });
 }
 

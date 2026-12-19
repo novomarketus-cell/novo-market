@@ -129,6 +129,8 @@ const T = {
     tHome:"Home", allProducts:"All products", nShop:"Shop", tBrands:"Brands", cart:"Cart", history:"Orders",
     fAll:"All", fBulk:"Bulk deals", tagName:x => ({ "무염":"No salt", "유기농":"Organic", "무첨가":"No additives", "저염":"Low salt" }[x] || x),
     loading:"Loading products…",
+    loadSlow:"We can't load the products", loadSlowD:"Please check your internet connection and try again. If it keeps happening, message us on Instagram.", reload:"Try again",
+    noProducts:"No products yet", noProductsD:"Products will show up here once they are ready.", noPick:"Nothing to add from this group right now",
     s1:[`Spend $${FREE_SHIP}`, "and shipping is free"], s1s:"Below that, shipping is set by ZIP code", s1c:"Start shopping",
     s2:["Free pickup", "at our Buena Park store"], s2s:"Mon–Fri 9AM–5PM, Sat 8AM–4PM. Cash is fine too", s2c:"Browse products",
     s3:["Buy more,", "pay less for each"], s3s:(nm, q, pr) => `${nm}: ${q}+ at ${pr} each`, s3c:"See bulk deals",
@@ -213,6 +215,8 @@ const T = {
     tHome:"홈", allProducts:"전체 상품", nShop:"쇼핑", tBrands:"브랜드관", cart:"장바구니", history:"주문조회",
     fAll:"전체", fBulk:"묶음할인", tagName:x => x,
     loading:"상품을 불러오고 있어요…",
+    loadSlow:"상품을 불러오지 못하고 있어요", loadSlowD:"인터넷 연결을 확인하고 다시 시도해 주세요. 계속 안 되면 인스타그램으로 알려 주세요.", reload:"다시 불러오기",
+    noProducts:"아직 상품이 없어요", noProductsD:"상품이 준비되면 여기에 보여요.", noPick:"이 분류에는 지금 담을 수 있는 상품이 없어요",
     s1:[`$${FREE_SHIP} 넘게 담으면`, "미국 어디든 택배 무료"], s1s:"그 아래는 우편번호로 택배비를 계산해요", s1c:"상품 담으러 가기",
     s2:["부에나파크 매장에서", "무료로 픽업하세요"], s2s:"월–금 9AM–5PM, 토 8AM–4PM. 현금도 돼요", s2c:"상품 보러 가기",
     s3:["여러 개 담을수록", "개당 가격이 내려가요"], s3s:(nm, q, pr) => `${nm}, ${q}개부터 개당 ${pr}`, s3c:"묶음할인 보기",
@@ -511,12 +515,17 @@ export default function NovoMarket() {
 
   useEffect(() => {
     const unsubs = [];
-    unsubs.push(subscribeProducts(prods => { setProducts(prods); setLoaded(true); }));
+    unsubs.push(subscribeProducts((prods, meta) => { setProducts(prods); setFromCache(!!(meta && meta.fromCache)); setLoaded(true); }));
     unsubs.push(subscribeOrders(ords => { setOrders(ords); }));
     unsubs.push(subscribeCategories(cats => { setCategories(cats); }));
     unsubs.push(subscribePromos(prs => { setPromos(prs); }));
     return () => unsubs.forEach(u => u());
   }, []);
+  // Products that never arrive (offline, blocked, server error) must not leave the customer on an endless spinner
+  // Offline, Firestore answers with an empty list "from cache" after ~10 s: that is "can't reach the server", not "no products"
+  const [loadSlow, setLoadSlow] = useState(false), [fromCache, setFromCache] = useState(false);
+  const stuck = loadSlow || (loaded && products.length === 0 && fromCache);
+  useEffect(() => { if (loaded) { setLoadSlow(false); return; } const tm = setTimeout(() => setLoadSlow(true), 10000); return () => clearTimeout(tm); }, [loaded]);
   useEffect(() => { if (toast) { const tm = setTimeout(() => setToast(null), 2500); return () => clearTimeout(tm); } }, [toast]);
 
   /* Remember on this device: language, cart (id + option + quantity only), checkout details (only when ticked) */
@@ -1173,7 +1182,7 @@ export default function NovoMarket() {
           {sectionHead(t.pickTitle, () => toFilter(homeFilter), t.pickSub)}
           {chipRow(homeChips, homeFilter, setHomeFilter)}
           <div style={{ height: wide ? 24 : 18 }} />
-          {cardGrid(homePick)}
+          {homePick.length ? cardGrid(homePick) : <div style={{ textAlign: "center", padding: "40px 0", fontSize: 15, color: C.mid }}>{activeProducts.length === 0 ? t.noProductsD : t.noPick}</div>}
           <div style={{ textAlign: "center", marginTop: wide ? 36 : 26 }}>
             <button type="button" onClick={() => toFilter(homeFilter)} style={{ ...BTN_LINE, width: wide ? "auto" : "100%", padding: wide ? "15px 44px" : "14px 22px", fontSize: 15 }}>{t.more}</button>
           </div>
@@ -1276,8 +1285,10 @@ export default function NovoMarket() {
         <div style={{ fontSize: 13, color: C.mid, margin: "20px 0 14px" }}>{t.count(filtered.length)}</div>
         {filtered.length === 0 ? (
           <div style={{ textAlign: "center", padding: "56px 0" }}>
-            <div style={{ ...H2, marginBottom: 16 }}>{t.noResult}</div>
-            <button type="button" style={{ ...BTN, display: "inline-block" }} onClick={() => { setFilter("all"); setBrandFilter("all"); setSearch(""); }}>{t.clear}</button>
+            {activeProducts.length === 0 ? (<><div style={{ ...H2, marginBottom: 8 }}>{t.noProducts}</div><div style={{ fontSize: 15, color: C.mid }}>{t.noProductsD}</div></>) : (<>
+              <div style={{ ...H2, marginBottom: 16 }}>{t.noResult}</div>
+              <button type="button" style={{ ...BTN, display: "inline-block" }} onClick={() => { setFilter("all"); setBrandFilter("all"); setSearch(""); }}>{t.clear}</button>
+            </>)}
           </div>
         ) : (
           <>
@@ -1302,6 +1313,7 @@ export default function NovoMarket() {
         {topBar(t.addMoreItems, () => goPage("history"))}
         <div style={{ ...NOTE, marginBottom: 14 }}>{t.addingTo(addingToOrder.orderNum)}</div>
         <div style={{ display: "flex", marginBottom: 20, maxWidth: wide ? 520 : "none" }}>{searchField(true)}</div>
+        {list.length === 0 && <div style={{ textAlign: "center", padding: "48px 0" }}><div style={{ ...H2, marginBottom: 8 }}>{t.noResult}</div></div>}
         <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: wide ? "36px 20px" : "26px 12px" }}>
           {list.map(p => (
             <div key={p.id} style={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
@@ -1829,12 +1841,19 @@ export default function NovoMarket() {
       {navItem("history", I.receipt, t.history, () => goPage("history"))}
     </nav>
   );
-  const waiting = !loaded && (["home", "shop", "brands"].includes(page) || (page === "cart" && step < 2));
+  const waiting = (!loaded || stuck) && (["home", "shop", "brands"].includes(page) || (page === "cart" && step < 2));
 
   return <div className="nv" lang={lang} style={{ fontFamily: FT, color: C.ink, background: C.wh, minHeight: "100vh", display: "flex", flexDirection: "column", WebkitFontSmoothing: "antialiased", wordBreak: "keep-all" }}>
     {(wide || listPage) && header}
     <main style={{ flex: 1, paddingBottom: listPage ? 0 : wide ? 64 : 32 }}>
-      {waiting ? <div role="status" style={{ textAlign: "center", padding: "96px 16px", color: C.mid, fontSize: 15 }}>{t.loading}</div> : <>
+      {waiting ? (stuck ? (
+        <div role="alert" style={{ textAlign: "center", padding: "80px 16px", maxWidth: 420, margin: "0 auto" }}>
+          <div style={{ ...H2, marginBottom: 8 }}>{t.loadSlow}</div>
+          <div style={{ fontSize: 15, color: C.mid, lineHeight: 1.6 }}>{t.loadSlowD}</div>
+          <button type="button" style={{ ...BTN, marginTop: 20 }} onClick={() => window.location.reload()}>{t.reload}</button>
+          <div><a href={`https://instagram.com/${INSTA}`} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 16, color: C.pri, fontWeight: 600, fontSize: 14, textDecoration: "none" }}>@{INSTA}</a></div>
+        </div>
+      ) : <div role="status" style={{ textAlign: "center", padding: "96px 16px", color: C.mid, fontSize: 15 }}>{t.loading}</div>) : <>
         {detailView}
         {listPage && page === "home" && renderHome()}
         {listPage && page === "shop" && (addingToOrder ? renderAdding() : renderShop())}
