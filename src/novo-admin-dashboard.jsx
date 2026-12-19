@@ -175,6 +175,8 @@ export default function Admin() {
     } catch {
       setError("로그인 확인에 실패했습니다. 다시 시도해 주세요");
       setGate("signed_out");
+      // Sign out so the next sign-in changes the user and fires this listener again.
+      logoutAdmin().catch(() => {});
     }
   }), []);
 

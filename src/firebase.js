@@ -31,8 +31,8 @@ import {
   getDownloadURL,
 } from "firebase/storage";
 
-// Local emulators only (npm run dev:emu). No effect unless the flag is set.
-const USE_EMULATORS = import.meta.env.VITE_USE_EMULATORS === "1";
+// Local emulators only (npm run dev:emu): needs the Vite dev server and the flag, so a production build never uses them.
+const USE_EMULATORS = import.meta.env.DEV && import.meta.env.VITE_USE_EMULATORS === "1";
 
 // Firebase Config
 const firebaseConfig = {
