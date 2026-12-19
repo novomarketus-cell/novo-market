@@ -704,7 +704,7 @@ export default function NovoMarket() {
   const sendOrder = async () => {
     if (isSubmitting) return;
     setIsSubmitting(true); setIssues(null);
-    const payload = createPayload({ lines, info, deliveryMethod, coupon, lang, expectedTotal: totalNote ? totalNote.total : total });
+    const payload = createPayload({ lines, info, deliveryMethod, coupon: quote.promoShort > 0 ? null : coupon, lang, expectedTotal: totalNote ? totalNote.total : total });
     reqId.current = keepRequestId(reqId.current, payload); // same order pressed again after a failure: same id, so it is never placed twice
     try {
       const r = await orderApi("create", { ...payload, requestId: reqId.current.id });

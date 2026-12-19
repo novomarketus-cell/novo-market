@@ -25,6 +25,21 @@ test("keepRequestId keeps the id for the same order and makes a new one when the
   assert.notEqual(keepRequestId(a, createPayload({ ...base, coupon: { code: "TEST10" } }), make).id, a.id);
 });
 
+test("keepRequestId ignores the language and the fields the server drops, so a retry in another language is the same order", () => {
+  let n = 0; const make = () => `id-${++n}`.padEnd(20, "0");
+  const a = keepRequestId(null, createPayload(base), make);
+  assert.equal(keepRequestId(a, createPayload({ ...base, lang: "ko" }), make).id, a.id);
+  const pickup = { ...base, deliveryMethod: "buena_park" };
+  const b = keepRequestId(null, createPayload(pickup), make);
+  for (const change of [{ addr: "9 OTHER ST" }, { city: "TUSTIN" }, { state: "NV" }, { zip: "90001" }, { gateCode: "#9" }])
+    assert.equal(keepRequestId(b, createPayload({ ...pickup, info: { ...info, ...change } }), make).id, b.id, JSON.stringify(change));
+  assert.notEqual(keepRequestId(b, createPayload({ ...pickup, info: { ...info, name: "OTHER" } }), make).id, b.id); // a name still counts
+  const irvine = { ...base, deliveryMethod: "irvine" };
+  const c = keepRequestId(null, createPayload(irvine), make);
+  assert.equal(keepRequestId(c, createPayload({ ...irvine, info: { ...info, zip: "90001" } }), make).id, c.id);
+  assert.notEqual(keepRequestId(c, createPayload({ ...irvine, info: { ...info, gateCode: "#9" } }), make).id, c.id);
+});
+
 test("isEmail matches the server's rule", () => {
   for (const ok of ["a@b.co", " Jane@Example.com ", "a.b+c@d.e.f"]) assert.equal(isEmail(ok), true, ok);
   for (const bad of ["", "a@b", "a b@c.d", "@b.c", "a@.c", "a@b.", `${"x".repeat(116)}@b.co`, null, undefined, 5]) assert.equal(isEmail(bad), false, String(bad));

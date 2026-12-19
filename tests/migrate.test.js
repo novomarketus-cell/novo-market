@@ -135,6 +135,10 @@ test("an order the new server made (token, code, paymentStatus) is nothing to do
   assert.equal(planMigration({ ...old("pending_payment", true), token: "a".repeat(43), orderNum: "N-12340", paymentStatus: "unpaid" }, NOW), null);
 });
 
+test("an order with a fulfillment status but no payment status is also done, so a rerun does not stamp it again", () => {
+  assert.equal(planMigration({ ...old("pending_payment", true), token: "a".repeat(43), code: "N-12340", fulfillmentStatus: "none" }, NOW), null);
+});
+
 test("malformed orders are not touched and only counted", () => {
   const cases = [
     old("pending_payment", false, { items: undefined }),

@@ -32,7 +32,12 @@ export const createPayload = ({ lines, info, deliveryMethod, coupon, lang, expec
 // the server is not ordered twice), while a changed cart or form gets a new one (the server hands back the old order for a reused id).
 // prev: { sig, id } or null. Returns the { sig, id } to use and keep.
 export const keepRequestId = (prev, payload, make = makeRequestId) => {
-  const { expectedTotal, requestId, ...rest } = payload;
+  const { expectedTotal, requestId, lang, ...rest } = payload;
+  // Only what makes a different order counts: the language and the fields the server drops for this delivery method do not.
+  const m = rest.deliveryMethod;
+  if (m === "buena_park") { rest.address = ""; rest.city = ""; rest.state = ""; }
+  if (m !== "delivery") rest.zip = "";
+  if (m !== "irvine") rest.gateCode = "";
   const sig = JSON.stringify(rest);
   return prev && prev.sig === sig ? prev : { sig, id: make() };
 };

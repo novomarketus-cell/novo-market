@@ -44,7 +44,7 @@ const shapeIssues = o => {
 export const planMigration = (order, now, ids = {}) => {
   if (!order || typeof order !== "object") return { malformed: true, patch: null, reasons: ["not_an_object"] };
   const hasCode = (typeof order.code === "string" && order.code !== "") || isValidCode(order.orderNum);
-  if (has(order, "token") && hasCode && has(order, "paymentStatus")) return null;
+  if (has(order, "token") && hasCode && (has(order, "paymentStatus") || has(order, "fulfillmentStatus"))) return null;
   const issues = shapeIssues(order);
   if (issues.length) return { malformed: true, patch: null, reasons: issues };
 
