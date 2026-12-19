@@ -6,24 +6,30 @@ import { Timestamp } from "firebase-admin/firestore";
 export const HOUR = 3600000;
 export const LIMITS = {
   orderPerIp: 10,     // creates per IP per hour
-  orderPerEmail: 5,   // creates per email per hour
+  orderPerEmail: 5,   // successful creates per email per hour
   promoPerIp: 30,     // promo lookups per IP per hour
 };
 
 const docId = key => createHash("sha256").update(String(key)).digest("hex");
 
-// true = allowed (and counted), false = over the limit (not counted).
-export const hitRate = (db, key, limit, windowMs, now) => {
+// Inside a transaction: reads the counter (before any write) and says whether one more is allowed.
+// commit() counts it; call it only when the thing being limited actually happened.
+export const rateInTx = async (tx, db, key, limit, windowMs, now) => {
   const ref = db.collection("rateLimits").doc(docId(key));
-  return db.runTransaction(async tx => {
-    const snap = await tx.get(ref);
-    const d = snap.exists ? snap.data() : null;
-    if (!d || !(now - d.windowStart < windowMs)) {
-      tx.set(ref, { count: 1, windowStart: now, expireAt: Timestamp.fromMillis(now + windowMs) });
-      return true;
-    }
-    if (d.count >= limit) return false;
-    tx.update(ref, { count: d.count + 1 });
-    return true;
-  });
+  const snap = await tx.get(ref);
+  const d = snap.exists ? snap.data() : null;
+  const fresh = !d || !(now - d.windowStart < windowMs);
+  return {
+    allowed: fresh || d.count < limit,
+    commit: () => (fresh
+      ? tx.set(ref, { count: 1, windowStart: now, expireAt: Timestamp.fromMillis(now + windowMs) })
+      : tx.update(ref, { count: d.count + 1 })),
+  };
 };
+
+// Counts every call: true = allowed (and counted), false = over the limit (not counted).
+export const hitRate = (db, key, limit, windowMs, now) => db.runTransaction(async tx => {
+  const r = await rateInTx(tx, db, key, limit, windowMs, now);
+  if (r.allowed) r.commit();
+  return r.allowed;
+});

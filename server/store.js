@@ -4,13 +4,13 @@
 //
 // Planners work in epoch ms. Stored orders keep createdAt, updatedAt, payDeadline and cancelledAt (and the
 // `at` of events and stock log rows) as Firestore Timestamps; the store converts both ways.
-// Server-only collections: orderCodes/{code} = { orderId }, orderRequests/{requestId} = { orderId, createdAt },
+// Server-only collections: orderCodes/{code} = { orderId }, orderRequests/{requestId} = { orderId, createdAt, expireAt },
 // rateLimits (./rateLimit.js), stockLog.
 import { randomBytes, randomInt as cryptoRandomInt } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
-import { cleanInput, planCreate, planCustomer, planAdmin, publicView } from "./lifecycle.js";
+import { cleanInput, planCreate, planCustomer, planAdmin, publicView, phoneDigitsOf, promoUsable } from "./lifecycle.js";
 import { makeCode, randomBody } from "./orderCode.js";
-import { hitRate, HOUR, LIMITS } from "./rateLimit.js";
+import { hitRate, rateInTx, HOUR, LIMITS } from "./rateLimit.js";
 import { promoSnapshot } from "../src/totals.js";
 
 const TIME_FIELDS = ["createdAt", "updatedAt", "payDeadline", "cancelledAt"];
@@ -18,7 +18,9 @@ const STOCK_ADMIN_ACTIONS = new Set(["confirm", "cancel", "revive", "hold"]);
 const STOCK_CUSTOMER_ACTIONS = new Set(["edit", "cancel"]);
 const MAX_LINES = 100;
 const MAX_TRACKING_ROWS = 500;
+const MAX_TRACKING_LEN = 40;
 const TRACKING_BATCH = 10;
+const REQUEST_KEEP_MS = 7 * 86400000;
 
 const fail = (code, detail) => (detail === undefined ? { ok: false, code } : { ok: false, code, detail });
 
@@ -42,22 +44,6 @@ const toStore = obj => {
   return o;
 };
 const rowToStore = row => ({ ...row, at: typeof row.at === "number" ? Timestamp.fromMillis(row.at) : row.at });
-
-// Epoch ms of a promo's expiresAt (number, Date, Timestamp, date string); null when empty, NaN when unreadable.
-const msOf = t => {
-  if (t == null || t === "") return null;
-  if (typeof t === "number") return t;
-  if (t instanceof Date) return t.getTime();
-  if (typeof t === "string") return /^\d+$/.test(t) ? Number(t) : Date.parse(t);
-  if (typeof t.toMillis === "function") return t.toMillis();
-  return NaN;
-};
-// Same rule as planCreate: active, and not past a readable expiry.
-const promoUsable = (p, now) => {
-  if (!p || p.active !== true) return false;
-  const exp = msOf(p.expiresAt);
-  return exp == null || now <= exp;
-};
 
 const itemIds = items => (Array.isArray(items) ? items.map(it => it && it.id) : []);
 
@@ -89,7 +75,17 @@ const pickCode = async (tx, db, randomInt) => {
   return null;
 };
 
-const openUnpaidIn = snap => snap.docs.filter(d => d.data().status === "pending_payment").length;
+// Open unpaid orders with this email, and with this phone (compared as digits; old orders have no phoneDigits).
+const openUnpaidFor = (snap, input) => {
+  let byEmail = 0;
+  let byPhone = 0;
+  for (const doc of snap.docs) {
+    const o = doc.data();
+    if (o.email === input.email) byEmail += 1;
+    if (phoneDigitsOf(o.phoneDigits || o.phone) === input.phoneDigits) byPhone += 1;
+  }
+  return Math.max(byEmail, byPhone);
+};
 
 // ---------- customer ----------
 
@@ -97,8 +93,9 @@ export const createOrder = async (db, raw, { now, ip = "unknown", randomInt = cr
   const c = cleanInput(raw);
   if (!c.ok) return c;
   const input = c.input;
+  // Every attempt counts against the caller's IP. The email's counter (below) counts only orders that were made,
+  // so failed requests in someone else's name cannot lock that email out.
   if (!(await hitRate(db, `order:ip:${ip}`, LIMITS.orderPerIp, HOUR, now))) return fail("rate_limited");
-  if (!(await hitRate(db, `order:email:${input.email}`, LIMITS.orderPerEmail, HOUR, now))) return fail("rate_limited");
 
   const orderRef = db.collection("orders").doc();
   const token = newToken();
@@ -114,13 +111,12 @@ export const createOrder = async (db, raw, { now, ip = "unknown", randomInt = cr
       return { ok: true, token: o.token, view: publicView(o, now) };
     }
 
-    // Open unpaid orders with this email or this phone (status filtered here, so no composite index is needed).
-    const orders = db.collection("orders");
-    const [byEmail, byPhone] = await Promise.all([
-      tx.get(orders.where("email", "==", input.email)),
-      tx.get(orders.where("phone", "==", input.phone)),
-    ]);
-    const openUnpaid = Math.max(openUnpaidIn(byEmail), openUnpaidIn(byPhone));
+    const emailRate = await rateInTx(tx, db, `order:email:${input.email}`, LIMITS.orderPerEmail, HOUR, now);
+    if (!emailRate.allowed) return fail("rate_limited");
+
+    // All unpaid orders (one equality filter, no composite index), matched here by email or phone digits.
+    const unpaid = await tx.get(db.collection("orders").where("status", "==", "pending_payment").select("email", "phone", "phoneDigits"));
+    const openUnpaid = openUnpaidFor(unpaid, input);
 
     const products = await readProducts(tx, db, input.lines.map(l => l.id));
     let promo = null;
@@ -135,8 +131,9 @@ export const createOrder = async (db, raw, { now, ip = "unknown", randomInt = cr
     if (!plan.ok) return plan;
     tx.set(orderRef, toStore(plan.order));
     tx.set(db.doc(`orderCodes/${code}`), { orderId: orderRef.id });
-    tx.set(reqRef, { orderId: orderRef.id, createdAt: Timestamp.fromMillis(now) });
+    tx.set(reqRef, { orderId: orderRef.id, createdAt: Timestamp.fromMillis(now), expireAt: Timestamp.fromMillis(now + REQUEST_KEEP_MS) });
     writePlan(tx, db, orderRef, plan);
+    emailRate.commit();
     return { ok: true, token, view: publicView(plan.order, now) };
   });
 };
@@ -181,21 +178,25 @@ export const checkPromo = async (db, code, now) => {
 
 // ---------- admin ----------
 
+// Inside a transaction that has read the order: reads the products the move needs, plans, writes.
+const runAdmin = async (tx, db, ref, order, action, payload, now) => {
+  const products = await readProducts(tx, db, STOCK_ADMIN_ACTIONS.has(action) ? itemIds(order.items) : []);
+  const p = { ...(payload && typeof payload === "object" ? payload : {}) };
+  if (action === "reissueLink") p.token = newToken();
+  const plan = planAdmin(order, action, p, products, now);
+  if (!plan.ok) return plan;
+  tx.update(ref, toStore(plan.patch));
+  writePlan(tx, db, ref, plan);
+  return action === "reissueLink" ? { ok: true, token: p.token } : { ok: true };
+};
+
 export const adminAction = async (db, orderId, action, payload, now) => {
   if (!safeId(orderId)) return fail("not_found");
   return db.runTransaction(async tx => {
     const ref = db.doc(`orders/${orderId}`);
     const snap = await tx.get(ref);
     if (!snap.exists) return fail("not_found");
-    const order = fromStore(snap.data());
-    const products = await readProducts(tx, db, STOCK_ADMIN_ACTIONS.has(action) ? itemIds(order.items) : []);
-    const p = { ...(payload && typeof payload === "object" ? payload : {}) };
-    if (action === "reissueLink") p.token = newToken();
-    const plan = planAdmin(order, action, p, products, now);
-    if (!plan.ok) return plan;
-    tx.update(ref, toStore(plan.patch));
-    writePlan(tx, db, ref, plan);
-    return action === "reissueLink" ? { ok: true, token: p.token } : { ok: true };
+    return runAdmin(tx, db, ref, fromStore(snap.data()), action, payload, now);
   });
 };
 
@@ -210,6 +211,9 @@ export const adjustStock = async (db, { productId, variant, delta } = {}, now, a
     if (!snap.exists) return fail("not_found");
     const prod = snap.data();
     let stock;
+    const hasFlavors = Array.isArray(prod.variants) && prod.variants.length > 0;
+    // A product with flavors keeps its stock per flavor: the product-wide stock is not what orders use.
+    if (hasFlavors && !variant) return fail("bad_input", { field: "variant" });
     if (variant) {
       const vs = Array.isArray(prod.variants) ? prod.variants.map(v => ({ ...v })) : [];
       const i = vs.findIndex(v => v.label === variant);
@@ -230,26 +234,56 @@ export const adjustStock = async (db, { productId, variant, delta } = {}, now, a
   });
 };
 
-// Tracking CSV rows [{ orderNum, trackingNum }]: ships the order with that orderNum. Like the admin page's
-// upload, only confirmed and preparing orders ship (the planner's table); every other row is listed in
-// skipped with not_found, ambiguous (two orders share the number), bad_input or the planner's code.
+// One tracking row for one order, in one transaction, decided on the order's status as it is now:
+// confirmed / preparing -> ship (kind "shipped"); shipped / delivered -> only the number changes
+// (setTracking, kind "tracking_updated"; the same number writes nothing, kind "unchanged"); others -> bad_transition.
+const trackOrder = (db, orderId, trackingNum, now) => db.runTransaction(async tx => {
+  const ref = db.doc(`orders/${orderId}`);
+  const snap = await tx.get(ref);
+  if (!snap.exists) return fail("not_found");
+  const order = fromStore(snap.data());
+  if (order.status === "confirmed" || order.status === "preparing") {
+    const r = await runAdmin(tx, db, ref, order, "ship", { trackingNum }, now);
+    return r.ok ? { ok: true, kind: "shipped" } : r;
+  }
+  if (order.status === "shipped" || order.status === "delivered") {
+    if ((order.trackingNum || "") === trackingNum) return { ok: true, kind: "unchanged" };
+    const r = await runAdmin(tx, db, ref, order, "setTracking", { trackingNum }, now);
+    return r.ok ? { ok: true, kind: "tracking_updated" } : r;
+  }
+  return fail("bad_transition");
+});
+
+// Tracking CSV rows [{ orderNum, trackingNum }], like the admin page's upload. matched lists
+// { orderNum, kind } in row order; skipped lists { orderNum, reason }: not_found, ambiguous (two orders share
+// the number), duplicate_row (the number came earlier in this upload), tracking_too_long (over 40 characters,
+// never cut), bad_input (an empty cell), or the planner's code (bad_transition for unpaid or cancelled orders).
 export const applyTracking = async (db, rows, now) => {
   if (!Array.isArray(rows) || rows.length > MAX_TRACKING_ROWS) return fail("bad_input", { field: "rows" });
-  const one = async row => {
+  const seen = new Set();
+  const plan = rows.map(row => {
     const orderNum = typeof row?.orderNum === "string" ? row.orderNum.trim().slice(0, 40) : "";
     const trackingNum = typeof row?.trackingNum === "string" ? row.trackingNum.trim() : "";
     if (!orderNum || !trackingNum) return { orderNum, reason: "bad_input" };
+    if (seen.has(orderNum)) return { orderNum, reason: "duplicate_row" };
+    seen.add(orderNum);
+    if (trackingNum.length > MAX_TRACKING_LEN) return { orderNum, reason: "tracking_too_long" };
+    return { orderNum, trackingNum };
+  });
+  const one = async item => {
+    if (item.reason) return item;
+    const { orderNum, trackingNum } = item;
     const s = await db.collection("orders").where("orderNum", "==", orderNum).limit(2).get();
     if (s.empty) return { orderNum, reason: "not_found" };
     if (s.size > 1) return { orderNum, reason: "ambiguous" };
-    const r = await adminAction(db, s.docs[0].id, "ship", { trackingNum }, now);
-    return r.ok ? null : { orderNum, reason: r.code };
+    const r = await trackOrder(db, s.docs[0].id, trackingNum, now);
+    return r.ok ? { orderNum, kind: r.kind } : { orderNum, reason: r.code };
   };
-  let matched = 0;
+  const matched = [];
   const skipped = [];
-  for (let i = 0; i < rows.length; i += TRACKING_BATCH) {
-    const results = await Promise.all(rows.slice(i, i + TRACKING_BATCH).map(one));
-    for (const r of results) if (r) skipped.push(r); else matched += 1;
+  for (let i = 0; i < plan.length; i += TRACKING_BATCH) {
+    const results = await Promise.all(plan.slice(i, i + TRACKING_BATCH).map(one));
+    for (const r of results) (r.reason ? skipped : matched).push(r);
   }
   return { ok: true, matched, skipped };
 };

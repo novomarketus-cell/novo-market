@@ -246,22 +246,38 @@ test("adjustStock changes one flavor, and refuses an unknown product or flavor a
   assert.equal((await adjustStock(db(), { productId: "a/b", delta: 1 }, now, "admin")).code, "not_found");
 });
 
+test("adjustStock on a product with flavors needs the flavor; a product without flavors has none", async () => {
+  await seedProduct("snack", { price: 6, stock: 9, variants: [{ label: "Apple", price: 6, stock: 5 }] });
+  await seedProduct("plain", { price: 6, stock: 2, variants: [] });
+  for (const variant of [undefined, null, ""]) {
+    assert.deepEqual(await adjustStock(db(), { productId: "snack", variant, delta: 1 }, now, "admin"), { ok: false, code: "bad_input", detail: { field: "variant" } }, String(variant));
+  }
+  assert.equal(await stockOf("snack"), 9);
+  assert.equal((await adjustStock(db(), { productId: "plain", variant: "Apple", delta: 1 }, now, "admin")).code, "not_found");
+  assert.equal((await adjustStock(db(), { productId: "puff", variant: "Apple", delta: 1 }, now, "admin")).code, "not_found");
+  assert.deepEqual(await adjustStock(db(), { productId: "plain", variant: "", delta: 1 }, now, "admin"), { ok: true, stock: 3 });
+  assert.equal(await countDocs("stockLog"), 1);
+});
+
 test("tracking rows ship only confirmed and preparing orders and list the skipped ones with a reason", async () => {
   const conf = await seedOrder({ orderNum: "NM-1001", status: "confirmed", stockDeducted: true });
   const prep = await seedOrder({ orderNum: "N-12345", status: "preparing", stockDeducted: true });
   await seedOrder({ orderNum: "NM-1002", status: "pending_payment", stockDeducted: true });
-  await seedOrder({ orderNum: "NM-1003", status: "shipped", stockDeducted: true, trackingNum: "OLD" });
+  await seedOrder({ orderNum: "NM-1004", status: "payment_submitted", stockDeducted: true });
+  await seedOrder({ orderNum: "NM-1005", status: "cancelled", stockDeducted: false });
   const r = await applyTracking(db(), [
     { orderNum: "NM-1001", trackingNum: "1Z999" },
     { orderNum: "N-12345", trackingNum: "9400111" },
     { orderNum: "NM-1002", trackingNum: "1Z111" },
-    { orderNum: "NM-1003", trackingNum: "1Z222" },
+    { orderNum: "NM-1004", trackingNum: "1Z112" },
+    { orderNum: "NM-1005", trackingNum: "1Z113" },
     { orderNum: "N-00000", trackingNum: "1Z333" },
   ], now);
-  assert.equal(r.matched, 2);
+  assert.deepEqual(r.matched, [{ orderNum: "NM-1001", kind: "shipped" }, { orderNum: "N-12345", kind: "shipped" }]);
   assert.deepEqual(r.skipped, [
     { orderNum: "NM-1002", reason: "bad_transition" },
-    { orderNum: "NM-1003", reason: "bad_transition" },
+    { orderNum: "NM-1004", reason: "bad_transition" },
+    { orderNum: "NM-1005", reason: "bad_transition" },
     { orderNum: "N-00000", reason: "not_found" },
   ]);
   const c = (await db().doc(`orders/${conf}`).get()).data();
@@ -270,10 +286,58 @@ test("tracking rows ship only confirmed and preparing orders and list the skippe
   assert.equal((await db().doc(`orders/${prep}`).get()).data().status, "shipped");
 });
 
+test("tracking on a shipped or delivered order only changes the number, and an equal number changes nothing", async () => {
+  await seedProduct("puff", { price: 20, stock: 7 });
+  const shipped = await seedOrder({ orderNum: "NM-2001", status: "shipped", stockDeducted: true, trackingNum: "OLD1" });
+  const delivered = await seedOrder({ orderNum: "NM-2002", status: "delivered", stockDeducted: true, trackingNum: "OLD2" });
+  const same = await seedOrder({ orderNum: "NM-2003", status: "shipped", stockDeducted: true, trackingNum: "KEEP" });
+  const beforeSame = (await db().doc(`orders/${same}`).get()).data();
+  const r = await applyTracking(db(), [
+    { orderNum: "NM-2001", trackingNum: "NEW1" },
+    { orderNum: "NM-2002", trackingNum: "NEW2" },
+    { orderNum: "NM-2003", trackingNum: "KEEP" },
+  ], now);
+  assert.deepEqual(r.matched, [
+    { orderNum: "NM-2001", kind: "tracking_updated" },
+    { orderNum: "NM-2002", kind: "tracking_updated" },
+    { orderNum: "NM-2003", kind: "unchanged" },
+  ]);
+  assert.deepEqual(r.skipped, []);
+  const s1 = (await db().doc(`orders/${shipped}`).get()).data();
+  assert.equal(s1.status, "shipped");
+  assert.equal(s1.trackingNum, "NEW1");
+  const d1 = (await db().doc(`orders/${delivered}`).get()).data();
+  assert.equal(d1.status, "delivered");
+  assert.equal(d1.trackingNum, "NEW2");
+  assert.deepEqual((await db().doc(`orders/${same}`).get()).data(), beforeSame);
+  assert.equal(await stockOf("puff"), 7);
+  assert.equal(await countDocs("stockLog"), 0);
+  const ev = (await db().collection(`orders/${shipped}/events`).get()).docs.map(d => d.data());
+  assert.deepEqual(ev.map(e => e.type), ["setTracking"]);
+  assert.equal(await countDocs(`orders/${same}/events`), 0);
+});
+
+test("a repeated order number is handled once, and a tracking number over 40 characters is refused, not cut", async () => {
+  const id = await seedOrder({ orderNum: "NM-3001", status: "confirmed", stockDeducted: true });
+  const other = await seedOrder({ orderNum: "NM-3002", status: "confirmed", stockDeducted: true });
+  const r = await applyTracking(db(), [
+    { orderNum: "NM-3001", trackingNum: "FIRST" },
+    { orderNum: "NM-3001", trackingNum: "SECOND" },
+    { orderNum: "NM-3002", trackingNum: "X".repeat(41) },
+  ], now);
+  assert.deepEqual(r.matched, [{ orderNum: "NM-3001", kind: "shipped" }]);
+  assert.deepEqual(r.skipped, [{ orderNum: "NM-3001", reason: "duplicate_row" }, { orderNum: "NM-3002", reason: "tracking_too_long" }]);
+  assert.equal((await db().doc(`orders/${id}`).get()).data().trackingNum, "FIRST");
+  const o = (await db().doc(`orders/${other}`).get()).data();
+  assert.equal(o.status, "confirmed");
+  assert.equal(o.trackingNum, "");
+  assert.equal((await applyTracking(db(), [{ orderNum: "NM-3002", trackingNum: "X".repeat(40) }], now)).matched.length, 1);
+});
+
 test("tracking refuses more than 500 rows and skips rows without a number", async () => {
   assert.equal((await applyTracking(db(), Array.from({ length: 501 }, () => ({ orderNum: "x", trackingNum: "y" })), now)).code, "bad_input");
   const r = await applyTracking(db(), [{ orderNum: "NM-1", trackingNum: "" }], now);
-  assert.deepEqual(r, { ok: true, matched: 0, skipped: [{ orderNum: "NM-1", reason: "bad_input" }] });
+  assert.deepEqual(r, { ok: true, matched: [], skipped: [{ orderNum: "NM-1", reason: "bad_input" }] });
 });
 
 test("the 11th create from one ip within an hour is rate_limited", async () => {
@@ -292,6 +356,35 @@ test("the 6th create for one email within an hour is rate_limited", async () => 
     ok(await customerAction(db(), r.token, "cancel", {}, now));
   }
   assert.equal((await createOrder(db(), valid({ email: "same@example.test" }), opts({ ip: "203.0.113.40" }))).code, "rate_limited");
+});
+
+test("failed creates do not use up the email's hourly limit", async () => {
+  await seedProduct("puff", { price: 20, stock: 1 });
+  const mail = { email: "victim@example.test" };
+  assert.equal((await createOrder(db(), valid({ ...mail, lines: [{ id: "ghost", qty: 1 }] }), opts())).code, "unknown_product");
+  assert.equal((await createOrder(db(), valid({ ...mail, expectedTotal: 1 }), opts())).code, "total_changed");
+  assert.equal((await createOrder(db(), valid({ ...mail, lines: [{ id: "puff", qty: 2 }], expectedTotal: 49 }), opts())).code, "out_of_stock");
+  assert.equal((await createOrder(db(), valid({ ...mail, promoCode: "NOPE" }), opts())).code, "bad_promo");
+  assert.equal((await createOrder(db(), valid({ ...mail, expectedTotal: 2 }), opts())).code, "total_changed");
+  ok(await createOrder(db(), valid(mail), opts()));
+});
+
+test("the same phone written two ways counts as one phone for the open-order limit, old orders included", async () => {
+  await seedProduct("puff", { price: 20, stock: 5 });
+  // An old order: phone only, no phoneDigits.
+  await seedOrder({ status: "pending_payment", stockDeducted: true, phone: "714.555.0199", email: "old1@example.test" });
+  const r = ok(await createOrder(db(), valid({ phone: "(714) 555-0199" }), opts()));
+  assert.equal((await orderByToken(r.token)).phoneDigits, "7145550199");
+  assert.equal((await createOrder(db(), valid({ phone: "714-555-0199" }), opts())).code, "too_many_open");
+  assert.equal((await createOrder(db(), valid({ phone: "+1 714 555 0199" }), opts())).code, "too_many_open");
+});
+
+test("a request record keeps an expiry seven days out", async () => {
+  const raw = valid();
+  ok(await createOrder(db(), raw, opts()));
+  const rec = (await db().doc(`orderRequests/${raw.requestId}`).get()).data();
+  assert.ok(rec.expireAt instanceof Timestamp);
+  assert.equal(rec.expireAt.toMillis(), now + 7 * 86400000);
 });
 
 test("hitRate counts within the window and starts again after it", async () => {
