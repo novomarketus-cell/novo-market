@@ -39,5 +39,6 @@ const vite = spawn("node_modules/.bin/vite", ["--port", "5174", "--strictPort"],
   stdio: "inherit",
   env: { ...process.env, VITE_USE_EMULATORS: "1" },
 });
+// Stop Vite with this script, and exit with Vite's exit code.
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => vite.kill(sig));
 vite.on("exit", code => process.exit(code ?? 0));

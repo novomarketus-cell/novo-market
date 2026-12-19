@@ -31,11 +31,15 @@ import {
   getDownloadURL,
 } from "firebase/storage";
 
+// Local emulators only (npm run dev:emu). No effect unless the flag is set.
+const USE_EMULATORS = import.meta.env.VITE_USE_EMULATORS === "1";
+
 // Firebase Config
 const firebaseConfig = {
   apiKey: "AIzaSyDCQ6jdlGAdGskr5jibgGVqSZx6z0GKYMc",
   authDomain: "novo-market-us.firebaseapp.com",
-  projectId: "novo-market-us",
+  // In emulator mode, the seeded demo project, never the real one's namespace.
+  projectId: USE_EMULATORS ? "demo-novo" : "novo-market-us",
   storageBucket: "novo-market-us.firebasestorage.app",
   messagingSenderId: "410563440677",
   appId: "1:410563440677:web:f7e1ef5742457660c4cfcc",
@@ -47,8 +51,7 @@ const db = getFirestore(app);
 const storage = getStorage(app);
 const auth = getAuth(app);
 
-// Local emulators only (npm run dev:emu). No effect unless the flag is set.
-if (import.meta.env.VITE_USE_EMULATORS === "1") {
+if (USE_EMULATORS) {
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
   connectFirestoreEmulator(db, "127.0.0.1", 8080);
   connectStorageEmulator(storage, "127.0.0.1", 9199);
