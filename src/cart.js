@@ -38,3 +38,11 @@ export const flavorRows = (product, lines) => {
   }
   return rows;
 };
+
+// A cart line for a product (and option): the product's own fields, with the option's price when one is chosen.
+// An option line's id is `${productId}__${label}`; a plain product's is its product id.
+export const cartLineOf = (p, variant, qty) => {
+  const item = { ...p, id: variant ? `${p.id}__${variant.label}` : p.id, productId: p.id, qty };
+  if (variant) { item.variant = variant.label; item.price = Number(variant.price); if (p.sale) item.salePrice = Number(variant.salePrice || variant.price); }
+  return item;
+};
