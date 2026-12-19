@@ -6,7 +6,7 @@ import { useState } from "react";
 const VENMO = "@novo_market";
 const ZELLE = "949-330-9090";
 
-export default function OrderView({ view, t, lang, ui, link, saved, paying, payError, onPay, onCopy, onSave }) {
+export default function OrderView({ view, t, lang, ui, link, saved, paying, payError, cancelledNow, onPay, onCopy, onSave, onEdit, onCancel }) {
   const { C, BTN, BTN_OFF, PILL, INP, LBL, CARD, NOTE, NUM, H2, fmt, Ico, I, statusLabel, trackUrl } = ui;
   const [method, setMethod] = useState(null); // "venmo" | "zelle"
   const [sender, setSender] = useState("");
@@ -24,6 +24,7 @@ export default function OrderView({ view, t, lang, ui, link, saved, paying, payE
     </div>
   );
   const canSend = !!method && !paying;
+  const CALM = { background: C.fill, color: C.mid, borderRadius: 14, padding: "12px 14px", fontSize: 13, lineHeight: 1.6, marginTop: 8 }; // information, not a warning: calm box
   const sms = `sms:?&body=${encodeURIComponent(`${t.ovSmsBody(code)} ${link}`)}`;
 
   return (
@@ -45,15 +46,25 @@ export default function OrderView({ view, t, lang, ui, link, saved, paying, payE
         </div>}
       </div>
 
-      {cancelled && <div role="status" style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600, marginTop: 14 }}>{t.ovCancelled}</div>}
+      {cancelled && <div role="status" style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600, marginTop: 14 }}>{cancelledNow ? t.ovCancelledNow : t.ovCancelled}</div>}
       {lapsed && <div role="status" style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600, marginTop: 14 }}>{t.ovLapsed}</div>}
+
+      {(view.canEdit || view.canCancel || (!cancelled && view.status !== "pending_payment")) && (
+        <div style={{ marginTop: 14, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          {view.canEdit && onEdit && <button type="button" onClick={onEdit} style={{ ...PILL, color: C.pri, boxShadow: `inset 0 0 0 1.5px ${C.pri}` }}>{t.editBtn}</button>}
+          {view.canCancel && onCancel && <button type="button" onClick={onCancel} style={{ ...PILL, color: C.danger, boxShadow: `inset 0 0 0 1.5px ${C.danger}` }}>{t.cancelOrderBtn}</button>}
+          {!cancelled && view.status !== "pending_payment" && <span style={{ fontSize: 12.5, color: C.mid, lineHeight: 1.5 }}>{t.cancelOnlyBefore}</span>}
+        </div>
+      )}
 
       {pay && (
         <>
-          {view.payDeadline && <div style={{ ...NOTE, marginTop: 14, fontWeight: 600 }}>{t.ovDeadline(when(view.payDeadline))}</div>}
-          <div style={{ ...NOTE, marginTop: 8 }}>{t.reserveNotice}</div>
-          {view.deliveryMethod === "delivery" && <div style={{ ...NOTE, marginTop: 8 }}>{t.shipWhen}<br />{t.shipTrack}</div>}
-          {view.deliveryMethod === "buena_park" && <div style={{ ...NOTE, marginTop: 8 }}>{t.bpAddr}<br />{t.bpHours}</div>}
+          <div style={{ ...NOTE, marginTop: 14 }}>
+            {view.payDeadline ? <div style={{ fontWeight: 600 }}>{t.ovDeadline(when(view.payDeadline))}</div> : null}
+            <div style={{ marginTop: view.payDeadline ? 4 : 0 }}>{t.ovPackNote}</div>
+          </div>
+          {view.deliveryMethod === "delivery" && <div style={CALM}>{t.shipWhen}<br />{t.shipTrack}</div>}
+          {view.deliveryMethod === "buena_park" && <div style={CALM}>{t.bpAddr}<br />{t.bpHours}</div>}
           <h2 style={{ ...H2, margin: "28px 2px 10px" }}>{t.step1}</h2>
           <div role="group" aria-label={t.step1} style={{ display: "flex", gap: 6, background: C.fill, borderRadius: 999, padding: 4 }}>
             {[["venmo", "Venmo"], ["zelle", "Zelle"]].map(([k, label]) => (

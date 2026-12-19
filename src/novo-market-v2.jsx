@@ -3,8 +3,10 @@ import { subscribeProducts, subscribeCategories } from "./firebase";
 import { orderApi } from "./api";
 import { computeTotals } from "./totals";
 import { FREE_SHIP, shippingFor } from "./shipping";
-import { addMyOrder, listMyOrders } from "./myOrders";
+import { addMyOrder, listMyOrders, removeMyOrder, clearMyOrders, fetchMyOrders } from "./myOrders";
 import OrderView from "./order-view";
+import EditOrder from "./order-edit";
+import { editFailKind } from "./orderEdit";
 import { basePrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty, pickVariant, bundlePrices, isUnpricedOption, hasUnpricedOption, isUnpricedLine } from "./pricing";
 import { minShortfall, productQty, withLineQty, flavorRows, editShortfall, cartLineOf } from "./cart";
 import { productPath, productIdFromPath, orderPath, orderTokenFromPath, viewKey, viewFromEntry, planHistory } from "./viewNav";
@@ -143,13 +145,27 @@ const T = {
     stockLeft:n => `only ${n} left`, stockFix:"Please lower the quantity or remove it from your cart.",
     pickMethod:"Choose Venmo or Zelle first", senderName:"Name on your Venmo or Zelle (optional)", senderPh:"JANE KIM", senderHint:"It helps us find your payment faster.",
     ovTitle:"Your order", ovLapsedTag:"Payment time over",
-    ovDeadline:d => `Please send payment by ${d}`, ovLapsed:"The payment time for this order has passed, so the items are no longer held. Please place a new order or message us on Instagram.",
+    ovDeadline:d => `Please send payment by ${d}. We'll hold your items until then.`, ovPackNote:"We start packing once your payment is confirmed", ovLapsed:"The payment time for this order has passed, so the items are no longer held. Please place a new order or message us on Instagram.",
     ovCancelled:"This order was cancelled. Please do not send payment.", ovPaidSub:"We'll start preparing once we confirm it.",
     ovLinkTitle:"Your order link", ovLinkNote:"Keep this link. It's the only way to open this order again.", ovCopyLink:"Copy link", ovTextMe:"Text it to me",
     ovSmsBody:c => `NOVO MARKET order ${c}:`, ovSaved:"Saved on this device", ovNotSaved:"Not saved on this device", ovSave:"Save on this device",
     ovLoading:"Loading your order…", ovLoadFail:"Couldn't load your order", ovLoadFailSub:"Check your connection and try again.", ovRetry:"Try again",
     ovNotFound:"We can't find this order", ovNotFoundSub:"The link may be incomplete. Please open the full link you saved, or message us.",
-    ordersSoon:"The order list is being updated. Open the order you placed on this device below, or use the order link you saved.", ordersLast:"Open my latest order",
+    ovCancelledNow:"Your order was cancelled. The items went back on the shelf. Please do not send payment.",
+    editBtn:"Change items", cancelOrderBtn:"Cancel this order", cancelOnlyBefore:"Orders can only be cancelled until we confirm your payment.",
+    editTitle:"Change your order", editAdd:"Add items", editSearch:"Search products", editNoMatch:"No products found", editFrom:p => `from ${p}`, editAddOne:"Add",
+    editSoldOut:"No more of this item is available", editNone:"No items left. Saving would cancel this order.", editNew:"New total", editWas:"Before", editNoTotal:"Fix the items above to see the total.",
+    editSave:"Save changes", editSaving:"Saving…", editNoChange:"Change a quantity or add an item to save.", editSaved:"Your order was updated",
+    editStockFix:"Please lower the quantity or remove the item.", editBack:"Never mind",
+    eEditNo:"This order can't be changed any more. Here is its latest status.", eCancelNo:"This order can't be cancelled any more. Here is its latest status.",
+    eReview:"We need to check this order first. Please message us on Instagram.",
+    cancelAskTitle:"Cancel this order?", cancelAskBody:"The items go back on the shelf and nothing is charged. Please do not send payment.", cancelAskGo:"Yes, cancel order", cancelAskKeep:"Keep my order",
+    ordersTitle:"My orders", ordersNote:"This list shows orders placed on this device. If you ordered somewhere else, open the order link you saved.",
+    ordersEmpty:"No orders on this device yet", ordersEmptyD:"Orders you place here show up in this list. If you ordered on another phone or browser, open the order link you saved.",
+    ordersLoading:"Loading…", ordersGone:"We can't find this order", ordersFailed:"Couldn't load this order", ordersRetry:"Try again", ordersRemove:"Remove",
+    ordersItems:n => `${n} ${n === 1 ? "item" : "items"}`, ordersClear:"Remove my orders from this device",
+    ordersClearTitle:"Remove orders from this device?", ordersClearBody:"Your orders are not cancelled. This only clears this list on this phone or computer. You can still open an order from its link.", ordersClearGo:"Remove from this device", ordersClearKeep:"Keep",
+    ovBadLink:"We can't find that order link. It may be cut off. Please open the full link you saved, or message us.",
     copyLink:"Copy link", linkCopied:"Link copied", linkFailed:"Couldn't copy the link", productGone:"This product isn't available right now",
     noteGone:n => `${n === 1 ? "1 item that is no longer sold was" : `${n} items that are no longer sold were`} taken out`,
     noteOpt:name => `${name} can't be bought right now, so it was taken out`,
@@ -175,7 +191,7 @@ const T = {
     addrWarn:"Please enter your address accurately. We are not responsible for deliveries to a wrong address.",
     submit:"Place order", submitting:"Placing order…", fillAll:"Please fill in every field",
     shipWhen:"Ships within 1–2 days after we confirm your payment", shipTrack:"Once it ships, you can track it from Orders",
-    reserveNotice:"Orders are not reserved or prepared until payment is confirmed. Please complete payment promptly.",
+    reserveNotice:"When you place your order, we hold your items for 24 hours. Please send payment within that time. We start packing once it is confirmed.",
     cancelPolicy:"Cancellation policy",
     cancelText:"Orders can only be cancelled before payment is confirmed. Once payment is verified, cancellations are not accepted.",
     payTitle:"Order received", payFirst:"Complete your payment", amt:"Amount to send", orderNum:"Order number",
@@ -247,13 +263,27 @@ const T = {
     stockLeft:n => `${n}개만 남았어요`, stockFix:"수량을 줄이거나 장바구니에서 빼 주세요.",
     pickMethod:"Venmo와 Zelle 중에서 먼저 골라 주세요", senderName:"Venmo·Zelle에 표시되는 이름 (선택)", senderPh:"JANE KIM", senderHint:"입금을 더 빨리 찾는 데 도움이 돼요.",
     ovTitle:"내 주문", ovLapsedTag:"입금 기한 지남",
-    ovDeadline:d => `${d}까지 송금해 주세요`, ovLapsed:"입금 기한이 지나서 상품 확보가 풀렸어요. 새로 주문하거나 인스타그램으로 문의해 주세요.",
+    ovDeadline:d => `${d}까지 송금해 주세요. 그때까지 상품을 잡아 둘게요.`, ovPackNote:"송금이 확인되면 포장을 시작해요", ovLapsed:"입금 기한이 지나서 상품 확보가 풀렸어요. 새로 주문하거나 인스타그램으로 문의해 주세요.",
     ovCancelled:"이 주문은 취소됐어요. 송금하지 마세요.", ovPaidSub:"확인하는 대로 준비를 시작해요.",
     ovLinkTitle:"내 주문 링크", ovLinkNote:"이 링크를 꼭 보관하세요. 이 주문을 다시 열 수 있는 유일한 방법이에요.", ovCopyLink:"링크 복사", ovTextMe:"문자로 나에게 보내기",
     ovSmsBody:c => `NOVO MARKET 주문 ${c}:`, ovSaved:"이 기기에 저장됐어요", ovNotSaved:"이 기기에는 저장되지 않았어요", ovSave:"이 기기에 저장",
     ovLoading:"주문을 불러오고 있어요…", ovLoadFail:"주문을 불러오지 못했어요", ovLoadFailSub:"연결을 확인하고 다시 시도해 주세요.", ovRetry:"다시 시도",
     ovNotFound:"이 주문을 찾을 수 없어요", ovNotFoundSub:"링크가 잘렸을 수 있어요. 저장해 둔 전체 링크를 열거나 문의해 주세요.",
-    ordersSoon:"주문 목록은 곧 새로 단장해요. 이 기기에서 한 주문은 아래에서 열 수 있고, 저장해 둔 주문 링크로도 볼 수 있어요.", ordersLast:"내 최근 주문 열기",
+    ovCancelledNow:"주문이 취소됐어요. 재고는 되돌렸어요. 송금하지 마세요.",
+    editBtn:"주문 수정", cancelOrderBtn:"주문 취소", cancelOnlyBefore:"취소는 입금 확인 전까지만 가능해요.",
+    editTitle:"주문 수정", editAdd:"상품 추가", editSearch:"상품 검색", editNoMatch:"찾는 상품이 없어요", editFrom:p => `${p}부터`, editAddOne:"추가",
+    editSoldOut:"이 상품은 더 담을 수 없어요", editNone:"남은 상품이 없어요. 저장하면 주문이 취소돼요.", editNew:"새 합계", editWas:"이전 합계", editNoTotal:"위 상품을 고치면 합계를 볼 수 있어요.",
+    editSave:"변경 저장", editSaving:"저장하고 있어요…", editNoChange:"수량을 바꾸거나 상품을 추가하면 저장할 수 있어요.", editSaved:"주문을 수정했어요",
+    editStockFix:"수량을 줄이거나 상품을 빼 주세요.", editBack:"그만두기",
+    eEditNo:"이 주문은 더 이상 수정할 수 없어요. 최신 상태를 보여 드릴게요.", eCancelNo:"이 주문은 더 이상 취소할 수 없어요. 최신 상태를 보여 드릴게요.",
+    eReview:"이 주문은 사장님이 확인해야 해요. 인스타 DM으로 연락해 주세요.",
+    cancelAskTitle:"주문을 취소할까요?", cancelAskBody:"상품은 다시 판매 목록으로 돌아가고 결제되는 금액은 없어요. 송금하지 마세요.", cancelAskGo:"네, 주문 취소", cancelAskKeep:"주문 유지",
+    ordersTitle:"내 주문", ordersNote:"이 기기에서 한 주문만 보여요. 다른 곳에서 주문했다면 저장해 둔 주문 링크를 열어 주세요.",
+    ordersEmpty:"이 기기에는 주문이 아직 없어요", ordersEmptyD:"여기서 주문하면 이 목록에 나타나요. 다른 휴대폰이나 브라우저에서 주문했다면 저장해 둔 주문 링크를 열어 주세요.",
+    ordersLoading:"불러오는 중…", ordersGone:"이 주문을 찾을 수 없어요", ordersFailed:"이 주문을 불러오지 못했어요", ordersRetry:"다시 시도", ordersRemove:"지우기",
+    ordersItems:n => `상품 ${n}개`, ordersClear:"이 기기에서 내 주문 지우기",
+    ordersClearTitle:"이 기기에서 주문을 지울까요?", ordersClearBody:"주문이 취소되는 것은 아니에요. 이 휴대폰·컴퓨터의 목록만 비워요. 주문 링크로는 언제든 다시 열 수 있어요.", ordersClearGo:"이 기기에서 지우기", ordersClearKeep:"그대로 두기",
+    ovBadLink:"주문 링크를 찾을 수 없어요. 링크가 잘렸을 수 있어요. 저장해 둔 전체 링크를 열거나 문의해 주세요.",
     copyLink:"링크 복사", linkCopied:"링크를 복사했어요", linkFailed:"복사하지 못했어요", productGone:"이 상품은 지금 볼 수 없어요",
     noteGone:n => `판매가 끝난 상품 ${n}개는 빼 두었어요`,
     noteOpt:name => `${name}${eunNeun(name)} 지금 구매할 수 없어 빼 두었어요`,
@@ -279,7 +309,7 @@ const T = {
     addrWarn:"주소를 정확히 적어 주세요. 잘못 적은 주소로 간 배송은 책임지지 않아요.",
     submit:"주문 넣기", submitting:"주문 넣는 중…", fillAll:"빈칸을 모두 채워 주세요",
     shipWhen:"결제 확인 후 보통 1~2일 안에 보내요", shipTrack:"보내면 주문조회에서 운송장 번호로 배송을 확인할 수 있어요",
-    reserveNotice:"결제 완료 전까지 주문은 예약되지 않으며, 포장 및 준비가 시작되지 않습니다. 빠른 결제 부탁드립니다.",
+    reserveNotice:"주문하시면 상품을 24시간 동안 잡아 둬요. 그 안에 송금해 주세요. 송금이 확인되면 포장을 시작해요.",
     cancelPolicy:"결제취소 정책",
     cancelText:"결제 확인 전에만 주문 취소가 가능합니다. 결제가 확인되면 취소가 불가합니다.",
     payTitle:"주문을 받았어요", payFirst:"송금을 마쳐 주세요", amt:"보낼 금액", orderNum:"주문 번호",
@@ -421,7 +451,6 @@ function Gallery({ media, name, fallback, dim, t }) {
   </div>;
 }
 
-/* The order edit screen (EditOrderPanel) and "add items to an order" come back in the next batch, on top of orderApi("edit"). */
 
 /* ═══════════════════════════════════════════════════════
    MAIN — Firebase connected
@@ -431,7 +460,7 @@ export default function NovoMarket() {
   const wide = vw >= 960; // desktop layout
   const cols = vw >= 1180 ? 5 : vw >= 960 ? 4 : vw >= 640 ? 3 : 2;
   const [lang, setLang] = useState(() => readLang(loadJSON(STORE, LANG_KEY)) || "ko");
-  const [page, setPage] = useState(() => { const path = typeof window !== "undefined" ? window.location.pathname : ""; return orderTokenFromPath(path) ? "order" : /^\/orders\/?$/.test(path) ? "history" : "home"; }); // "home" | "shop" | "brands" | "cart" | "history" | "order"
+  const [page, setPage] = useState(() => { const path = typeof window !== "undefined" ? window.location.pathname : ""; return orderTokenFromPath(path) ? "order" : /^\/orders\/?$/.test(path) || /^\/o\/[^/]/.test(path) ? "history" : "home"; }); // "home" | "shop" | "brands" | "cart" | "history" | "order"
   const [filter, setFilter] = useState("all"); // "all" | "c:<category id>" | "bulk" | "t:<tag>"
   const [homeFilter, setHomeFilter] = useState("all");
   const [brandFilter, setBrandFilter] = useState("all"); // brandKey() of a brand, or "all"
@@ -455,6 +484,15 @@ export default function NovoMarket() {
   const [issues, setIssues] = useState(null); // items the server says are short, from an out_of_stock answer
   const reqId = useRef(null); // { sig, id }: the request id of the order being sent, kept across retries
   const [mine, setMine] = useState(() => listMyOrders(STORE)); // tokens of the orders this device placed
+  const [badLink, setBadLink] = useState(() => typeof window !== "undefined" && /^\/o\/[^/]/.test(window.location.pathname) && !orderTokenFromPath(window.location.pathname)); // /o/<not a real link>: say so on the orders page
+  const [editing, setEditing] = useState(false); // the "change this order" screen is open on the order page
+  const [editSaving, setEditSaving] = useState(false);
+  const [editErr, setEditErr] = useState(null); // { kind, detail } of the last failed save
+  const [orderNote, setOrderNote] = useState(null); // a message above the order (the order could not be changed, needs our check ...)
+  const [cancelledNow, setCancelledNow] = useState(null); // token of an order this customer just cancelled here
+  const [ask, setAsk] = useState(null); // { title, body, go, goLabel, keepLabel }: a "are you sure" dialog
+  const [asking, setAsking] = useState(false);
+  const [myList, setMyList] = useState({}); // token -> { state, view } for the orders list
   const [showCancelPolicy, setShowCancelPolicy] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPaying, setIsPaying] = useState(false);
@@ -511,7 +549,7 @@ export default function NovoMarket() {
   const vKey = viewKey({ page, step, sel: viewSel });
   useEffect(() => {
     const h = window.history;
-    if (firstView.current) { firstView.current = false; h.replaceState({ ...(h.state || {}), nv: planHistory(null, { page, step, sel: viewSel }).entry }, ""); return; } // keep the address as it is (/p/<id> or ?utm=...)
+    if (firstView.current) { firstView.current = false; h.replaceState({ ...(h.state || {}), nv: planHistory(null, { page, step, sel: viewSel }).entry }, "", badLink ? "/orders" : undefined); return; } // keep the address as it is (/p/<id> or ?utm=...)
     const plan = planHistory(h.state && h.state.nv, { page, step, sel: viewSel }, { forceReplace: forceReplace.current });
     forceReplace.current = false;
     if (plan.action === "replace") h.replaceState({ ...(h.state || {}), nv: plan.entry }, "", plan.url);
@@ -699,12 +737,12 @@ export default function NovoMarket() {
     loadOrder(orderTok);
   }, [page, orderTok]);
 
-  useEffect(() => { // Escape closes the "check your email" dialog
-    if (!confirmOpen) return;
-    const onKey = e => { if (e.key === "Escape" && !isSubmitting) { setConfirmOpen(false); setTotalNote(null); } };
+  useEffect(() => { // Escape closes the "check your email" dialog and the "are you sure" dialog
+    if (!confirmOpen && !ask) return;
+    const onKey = e => { if (e.key !== "Escape") return; if (ask) { if (!asking) setAsk(null); } else if (!isSubmitting) { setConfirmOpen(false); setTotalNote(null); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [confirmOpen, isSubmitting]);
+  }, [confirmOpen, isSubmitting, ask, asking]);
 
   // "I sent it": tells the server the payment was sent. The stock was already held when the order was placed, so nothing changes there.
   const handlePaid = async (paymentMethod, senderName) => {
@@ -720,6 +758,49 @@ export default function NovoMarket() {
     } finally { setIsPaying(false); }
   };
   const openOrder = tok => { setOrderTok(tok); setOrderLoad("idle"); setPayError(null); setPage("order"); window.scrollTo(0, 0); };
+  useEffect(() => { setEditing(false); setEditErr(null); setOrderNote(null); setAsk(null); }, [page, orderTok]); // a note or the edit screen belongs to one visit of one order
+  useEffect(() => { if (page !== "history") setBadLink(false); }, [page]);
+
+  // Change the order: the server prices the new lines, moves the stock both ways and answers with the order as it now is
+  const saveEdit = async (lines, expectedTotal) => {
+    if (editSaving || !orderData) return;
+    const tok = orderData.token;
+    setEditSaving(true); setEditErr(null);
+    try {
+      const r = await orderApi("edit", { token: tok, lines, expectedTotal });
+      setOrderData({ token: tok, view: r.view, at: Date.now() }); setEditing(false); setToast(t.editSaved); window.scrollTo(0, 0);
+    } catch (e) {
+      const k = editFailKind(e);
+      if (k === "not_editable" || k === "needs_review" || k === "not_found") { setEditing(false); setOrderNote(k === "needs_review" ? t.eReview : t.eEditNo); loadOrder(tok); window.scrollTo(0, 0); }
+      else setEditErr({ kind: k, detail: e.detail });
+    } finally { setEditSaving(false); }
+  };
+  // Cancel the order (asked first): the server gives the held stock back and answers with the cancelled order
+  const cancelOrder = async () => {
+    if (!orderData) return;
+    const tok = orderData.token;
+    setAsking(true);
+    try {
+      const r = await orderApi("cancel", { token: tok });
+      setOrderData({ token: tok, view: r.view, at: Date.now() }); setCancelledNow(tok); setEditing(false); setAsk(null); window.scrollTo(0, 0);
+    } catch (e) {
+      const k = editFailKind(e);
+      setAsk(null); setEditing(false);
+      setOrderNote(k === "needs_review" ? t.eReview : k === "not_cancellable" || k === "not_found" ? t.eCancelNo : k === "network" ? t.eNetwork : k === "rate_limited" ? t.eRate : t.eGeneric);
+      if (k === "not_cancellable" || k === "not_found" || k === "needs_review") loadOrder(tok);
+      window.scrollTo(0, 0);
+    } finally { setAsking(false); }
+  };
+  const askCancel = () => setAsk({ title: t.cancelAskTitle, body: t.cancelAskBody, goLabel: t.cancelAskGo, keepLabel: t.cancelAskKeep, danger: true, go: cancelOrder });
+
+  // The orders list: ask the server about each order this device remembers (5 at a time)
+  const listRun = useRef(0);
+  const loadList = tokens => {
+    const run = ++listRun.current;
+    setMyList(Object.fromEntries(tokens.map(k => [k, { state: "loading", view: null }])));
+    fetchMyOrders(tokens, k => orderApi("get", { token: k }), { limit: 5, onItem: r => { if (listRun.current === run) setMyList(m => ({ ...m, [r.token]: { state: r.state, view: r.view } })); } });
+  };
+  useEffect(() => { if (page === "history") loadList(listMyOrders(STORE)); }, [page]);
 
   const pName = p => lang === "en" ? (p.nameEn || p.name_en || p.name || "") : (p.nameKo || p.name_ko || p.name || "");
   const pDesc = p => lang === "en" ? (p.descEn || "") : (p.descKo || "");
@@ -1589,12 +1670,16 @@ export default function NovoMarket() {
         {action}
       </div>
     );
-    const title = data && data.view.showPayInfo ? t.payTitle : t.ovTitle;
+    const title = editing ? t.editTitle : data && data.view.showPayInfo ? t.payTitle : t.ovTitle;
+    const ui = { C, BTN, BTN_OFF, PILL, INP, LBL, CARD, NOTE, NUM, H2, fmt, Ico, I, statusLabel: STATUS_LABEL, trackUrl, stepper, pName, priceOf };
     return (
       <div style={narrow}>
-        {topBar(title, () => goPage("home"), !wide && langPill)}
-        {data ? <OrderView view={data.view} t={t} lang={lang} link={link} saved={mine.includes(tok)} onSave={() => setMine(addMyOrder(STORE, tok))} paying={isPaying} payError={payError} onPay={handlePaid} onCopy={copy}
-            ui={{ C, BTN, BTN_OFF, PILL, INP, LBL, CARD, NOTE, NUM, H2, fmt, Ico, I, statusLabel: STATUS_LABEL, trackUrl }} />
+        {topBar(title, editing ? () => { setEditing(false); setEditErr(null); } : () => goPage("home"), !wide && langPill)}
+        {orderNote && <div role="alert" style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600, marginBottom: 14 }}>{orderNote}</div>}
+        {data ? (editing && data.view.canEdit
+          ? <EditOrder key={tok} view={data.view} products={products} catalog={activeProducts.filter(p => !soldOf(p))} t={t} lang={lang} ui={ui} saving={editSaving} error={editErr} onSave={saveEdit} onCancelOrder={askCancel} />
+          : <OrderView view={data.view} t={t} lang={lang} link={link} saved={mine.includes(tok)} onSave={() => setMine(addMyOrder(STORE, tok))} paying={isPaying} payError={payError} cancelledNow={cancelledNow === tok} onPay={handlePaid} onCopy={copy}
+            onEdit={() => { setOrderNote(null); setEditErr(null); setEditing(true); window.scrollTo(0, 0); }} onCancel={askCancel} ui={ui} />)
           : orderLoad === "notfound" ? msg(t.ovNotFound, t.ovNotFoundSub, <button type="button" style={BTN} onClick={() => goPage("home")}>{t.goHome}</button>)
           : orderLoad === "failed" ? msg(t.ovLoadFail, t.ovLoadFailSub, <button type="button" style={BTN} onClick={() => loadOrder(tok)}>{t.ovRetry}</button>)
           : <div role="status" style={{ textAlign: "center", padding: "96px 16px", color: C.mid, fontSize: 15 }}>{t.ovLoading}</div>}
@@ -1603,14 +1688,68 @@ export default function NovoMarket() {
     );
   };
 
-  /* ─── Orders: the list comes back in the next batch; until then, a way back to the order this device placed ─── */
-  const renderHistory = () => (
-    <div style={narrow}>
-      {topBar(t.history, null, !wide && langPill)}
-      <div style={{ ...NOTE, marginBottom: 16 }}>{t.ordersSoon}</div>
-      {mine.length > 0 && <button type="button" onClick={() => openOrder(mine[0])} style={{ ...BTN, width: "100%", marginBottom: 16 }}>{t.ordersLast}</button>}
-      <div style={{ textAlign: "center", margin: "18px 0 12px" }}>{policyLink}</div>
-      {askRow}
+  /* ─── Orders: what this device remembers (tokens only); each order's details come from the server ─── */
+  const renderHistory = () => {
+    const when = ms => (ms ? new Date(ms).toLocaleDateString(lang === "ko" ? "ko-KR" : "en-US", { month: "short", day: "numeric" }) : "");
+    const forget = k => setMine(removeMyOrder(STORE, k));
+    const retry = k => { setMyList(m => ({ ...m, [k]: { state: "loading", view: null } })); orderApi("get", { token: k }).then(r => setMyList(m => ({ ...m, [k]: { state: "ok", view: r.view } })), e => setMyList(m => ({ ...m, [k]: { state: e.code === "not_found" ? "notfound" : "failed", view: null } }))); };
+    return (
+      <div style={narrow}>
+        {topBar(t.ordersTitle, null, !wide && langPill)}
+        {badLink && <div role="alert" style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600, marginBottom: 14 }}>{t.ovBadLink}</div>}
+        {mine.length === 0 ? (
+          <div role="status" style={{ textAlign: "center", padding: "48px 8px" }}>
+            <div style={{ ...H2, marginBottom: 8 }}>{t.ordersEmpty}</div>
+            <p style={{ fontSize: 15, color: C.mid, lineHeight: 1.6, margin: "0 0 20px" }}>{t.ordersEmptyD}</p>
+            <button type="button" style={BTN} onClick={() => goPage("shop")}>{t.nShop}</button>
+          </div>
+        ) : <>
+          <div style={{ ...NOTE, background: C.fill, color: C.mid, marginBottom: 14 }}>{t.ordersNote}</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {mine.map(k => {
+              const e = myList[k] || { state: "loading", view: null };
+              const v = e.view;
+              const card = { ...CARD, padding: "14px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, textAlign: "left", width: "100%", boxSizing: "border-box", fontFamily: FT };
+              if (e.state === "ok" && v) return (
+                <button type="button" key={k} onClick={() => openOrder(k)} style={{ ...card, cursor: "pointer", color: C.ink }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ ...NUM, fontSize: 16 }}>{v.code || v.orderNum}</div>
+                    <div style={{ fontSize: 13, color: C.mid, marginTop: 4 }}>{[when(v.createdAt), t.ordersItems(v.items.reduce((n, it) => n + it.qty, 0))].filter(Boolean).join(" · ")}</div>
+                  </div>
+                  <div style={{ textAlign: "right", flexShrink: 0 }}>
+                    <div style={{ ...NUM, fontSize: 17, textDecoration: v.status === "cancelled" ? "line-through" : "none", color: v.status === "cancelled" ? C.light : C.ink }}>{fmt(v.total || 0)}</div>
+                    <span style={{ display: "inline-block", marginTop: 5, fontSize: 12, fontWeight: 700, borderRadius: 999, padding: "4px 10px", background: v.status === "cancelled" ? C.fill : C.priL, color: v.status === "cancelled" ? C.danger : C.priD }}>{v.status === "pending_payment" && v.expired ? t.ovLapsedTag : STATUS_LABEL[lang][v.status] || v.status}</span>
+                  </div>
+                </button>
+              );
+              return (
+                <div key={k} style={card}>
+                  <div style={{ fontSize: 14, color: C.mid }}>{e.state === "loading" ? t.ordersLoading : e.state === "notfound" ? t.ordersGone : t.ordersFailed}</div>
+                  {e.state === "failed" && <button type="button" onClick={() => retry(k)} style={{ ...PILL, color: C.pri, boxShadow: `inset 0 0 0 1.5px ${C.pri}` }}>{t.ordersRetry}</button>}
+                  {e.state === "notfound" && <button type="button" onClick={() => forget(k)} style={{ ...PILL, color: C.danger, boxShadow: `inset 0 0 0 1.5px ${C.danger}` }}>{t.ordersRemove}</button>}
+                </div>
+              );
+            })}
+          </div>
+          <div style={{ textAlign: "center", margin: "22px 0 4px" }}>
+            <button type="button" onClick={() => setAsk({ title: t.ordersClearTitle, body: t.ordersClearBody, goLabel: t.ordersClearGo, keepLabel: t.ordersClearKeep, danger: true, go: () => { clearMyOrders(STORE); setMine([]); setMyList({}); setAsk(null); } })} style={{ ...B, fontSize: 13.5, fontWeight: 500, color: C.mid, textDecoration: "underline", textUnderlineOffset: 3 }}>{t.ordersClear}</button>
+          </div>
+        </>}
+        <div style={{ textAlign: "center", margin: "18px 0 12px" }}>{policyLink}</div>
+        {askRow}
+      </div>
+    );
+  };
+
+  /* ─── "Are you sure" dialog: cancel an order, clear the list on this device ─── */
+  const askDialog = ask && (
+    <div role="dialog" aria-modal="true" aria-label={ask.title} onClick={() => !asking && setAsk(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.32)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: C.wh, borderRadius: 28, maxWidth: 420, width: "100%", padding: "26px 24px 22px", boxSizing: "border-box", boxShadow: "0 20px 60px rgba(0,0,0,.18)" }}>
+        <h2 style={{ ...H2, fontSize: 20 }}>{ask.title}</h2>
+        <p style={{ fontSize: 15, lineHeight: 1.7, color: C.txt, margin: "12px 0 0" }}>{ask.body}</p>
+        <button type="button" onClick={ask.go} disabled={asking} style={{ ...BTN, width: "100%", marginTop: 20, padding: "14px 20px", fontSize: 15, ...(ask.danger ? { background: C.danger } : {}), ...(asking ? BTN_OFF : {}) }}>{ask.goLabel}</button>
+        <button type="button" autoFocus onClick={() => setAsk(null)} disabled={asking} style={{ ...B, width: "100%", textAlign: "center", marginTop: 8, padding: "12px 0", color: C.mid, fontWeight: 600 }}>{ask.keepLabel}</button>
+      </div>
     </div>
   );
 
@@ -1696,6 +1835,7 @@ export default function NovoMarket() {
     {toast && <div role="status" style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: showNav ? 84 : detailView && !wide ? 98 : 28, zIndex: 40, background: "rgba(29,29,31,.86)", backdropFilter: C.blur, WebkitBackdropFilter: C.blur, color: C.wh, borderRadius: 999, padding: "12px 20px", fontSize: 14, fontWeight: 600, maxWidth: "calc(100vw - 32px)", boxSizing: "border-box", textAlign: "center" }}>{toast}</div>}
 
     {confirmDialog}
+    {askDialog}
     {showCancelPolicy && <div role="dialog" aria-modal="true" aria-label={t.cancelPolicy} onClick={() => setShowCancelPolicy(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.32)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
       <div onClick={e => e.stopPropagation()} style={{ background: C.wh, borderRadius: 28, maxWidth: 420, width: "100%", padding: "26px 24px 22px", boxSizing: "border-box", boxShadow: "0 20px 60px rgba(0,0,0,.18)" }}>
         <h2 style={{ ...H2, fontSize: 20 }}>{t.cancelPolicy}</h2>
