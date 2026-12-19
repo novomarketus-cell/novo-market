@@ -9,7 +9,7 @@ import {
   uploadProductMedia,
   loginAdmin, logoutAdmin, subscribeAuth, getAdminClaims,
 } from "./firebase";
-import { adminGate } from "./adminGate";
+import { adminGate, loginErrorMessage } from "./adminGate";
 
 // MODULE-LEVEL CONSTANTS (never re-created)
 const STATUS = {
@@ -86,11 +86,12 @@ function ProductFormModal({ initialData, initialCategories, editPid, onDone, onC
     try {
       const productId = editPid || `p${Date.now()}`;
       let updatedMedia = [...(pf.media||[])];
-      for (const {index,file} of pendingFiles) { try { const url = await uploadProductMedia(productId,file,index); if(updatedMedia[index]) updatedMedia[index]={...updatedMedia[index],url,fileName:file.name}; } catch(err){console.error("Upload failed:",err);} }
+      let failedUploads = 0;
+      for (const {index,file} of pendingFiles) { try { const url = await uploadProductMedia(productId,file,index); if(updatedMedia[index]) updatedMedia[index]={...updatedMedia[index],url,fileName:file.name}; } catch(err){failedUploads++;console.error("Upload failed:",err);} }
       const cleanMedia = updatedMedia.filter(m=>m.url&&!m.url.startsWith("data:")).map(m=>({type:m.type||"image",url:m.url,alt:m.alt||"",...(m.poster?{poster:m.poster}:{})}));
       const data = { category:pf.category, brand:pf.brand||"", nameEn:pf.nameEn, nameKo:pf.nameKo, price:Number(pf.price)||0, stock:Number(pf.stock)||0, image:pf.image||"📦", sale:pf.sale||false, salePrice:Number(pf.salePrice)||0, active:pf.active!==false, media:cleanMedia, tiered:(pf.tiered||[]).map(t=>({qty:Number(t.qty),price:Number(t.price)})), mixMatch:!!pf.mixMatch, minQty:Number(pf.minQty)||0, descKo:pf.descKo||"", descEn:pf.descEn||"", tags:pf.tags||[], variants:(pf.variants||[]).filter(v=>v.label&&v.price).map(v=>({label:v.label,price:Number(v.price),stock:Number(v.stock)||0})) };
       if (editPid) await updateProduct(editPid, data); else await addProduct({id:productId,...data});
-      onDone(editPid ? "수정 완료" : "추가 완료");
+      onDone(failedUploads > 0 ? `저장됨 · 사진/영상 ${failedUploads}개는 올리지 못했습니다. 다시 올려 주세요` : editPid ? "수정 완료" : "추가 완료");
     } catch(err) { setMsg("저장 실패: "+err.message); }
     setSaving(false);
   };
@@ -170,6 +171,7 @@ export default function Admin() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => subscribeAuth(async user => {
+    if (user) setGate("loading");
     try {
       setGate(adminGate(user, user ? await getAdminClaims(user) : null));
     } catch {
@@ -180,13 +182,18 @@ export default function Admin() {
     }
   }), []);
 
+  // Admin stays mounted while the dashboard shows, so empty the password whenever the gate leaves "admin".
+  useEffect(() => { if (gate === "signed_out" || gate === "not_admin") setPassword(""); }, [gate]);
+
   const handleLogin = async () => {
     setBusy(true);
     setError("");
     try {
       await loginAdmin(email, password);
-    } catch {
-      setError("이메일 또는 비밀번호가 틀렸습니다");
+      setPassword("");
+    } catch (e) {
+      console.error("Admin sign-in failed:", e.code);
+      setError(loginErrorMessage(e.code));
     }
     setBusy(false);
   };
@@ -206,8 +213,8 @@ export default function Admin() {
         </>}
         {gate === "signed_out" && <>
           <div style={{fontSize:12,color:C.tLight,marginBottom:24}}>관리자 로그인</div>
-          <input value={email} onChange={e=>{setEmail(e.target.value);setError("");}} onKeyDown={e=>{if(e.key==="Enter")handleLogin();}} type="email" placeholder="이메일" style={{...INP,textAlign:"center",fontSize:15,marginBottom:12}}/>
-          <input value={password} onChange={e=>{setPassword(e.target.value);setError("");}} onKeyDown={e=>{if(e.key==="Enter")handleLogin();}} type="password" placeholder="비밀번호" style={{...INP,textAlign:"center",fontSize:15,marginBottom:12}}/>
+          <input value={email} onChange={e=>{setEmail(e.target.value);setError("");}} onKeyDown={e=>{if(e.key==="Enter")handleLogin();}} type="email" autoComplete="username" placeholder="이메일" style={{...INP,textAlign:"center",fontSize:15,marginBottom:12}}/>
+          <input value={password} onChange={e=>{setPassword(e.target.value);setError("");}} onKeyDown={e=>{if(e.key==="Enter")handleLogin();}} type="password" autoComplete="current-password" placeholder="비밀번호" style={{...INP,textAlign:"center",fontSize:15,marginBottom:12}}/>
           {error&&<div style={{fontSize:12,color:C.danger,marginBottom:8}}>{error}</div>}
           <button onClick={handleLogin} disabled={busy} style={{...BTN,width:"100%",padding:12,fontSize:14,opacity:busy?0.5:1}}>로그인</button>
         </>}
