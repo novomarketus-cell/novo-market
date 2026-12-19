@@ -199,7 +199,7 @@ export const planCustomer = (order, action, payload, products, now) => {
 const FROM = {
   confirm: ["pending_payment", "payment_submitted"],
   notFound: ["payment_submitted"],
-  revert: ["payment_submitted", "preparing", "shipped", "delivered"], // same steps back as the admin page offers today (PREV_STATUS), except confirmed (blocked today too)
+  revert: ["payment_submitted", "preparing"], // the steps back the admin page allows today
   prepare: ["confirmed"],
   ship: ["confirmed", "preparing"],
   deliver: ["confirmed", "preparing", "shipped"],
@@ -232,7 +232,7 @@ export const planAdmin = (order, action, payload, products, now) => {
     case "revert":
       return done(order, "admin", "revert", order.status === "payment_submitted"
         ? { ...stamp, status: "pending_payment", payDeadline: now + PAY_WINDOW_MS }
-        : { ...stamp, status: { preparing: "confirmed", shipped: "preparing", delivered: "shipped" }[order.status] });
+        : { ...stamp, status: "confirmed" });
     case "prepare":
       return done(order, "admin", "prepare", { ...stamp, status: "preparing" });
     case "ship":

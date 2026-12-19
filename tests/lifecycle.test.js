@@ -209,7 +209,7 @@ test("cancel keeps the flavor and gives it back", () => {
 const ADMIN_TABLE = {
   confirm: ["pending_payment", "payment_submitted"],
   notFound: ["payment_submitted"],
-  revert: ["payment_submitted", "preparing", "shipped", "delivered"],
+  revert: ["payment_submitted", "preparing"],
   prepare: ["confirmed"],
   ship: ["confirmed", "preparing"],
   deliver: ["confirmed", "preparing", "shipped"],
@@ -239,8 +239,6 @@ test("admin move results", () => {
   assert.equal(go("payment_submitted", "notFound").patch.status, "pending_payment");
   assert.equal(go("payment_submitted", "revert").patch.payDeadline, now + DAY);
   assert.equal(go("preparing", "revert").patch.status, "confirmed");
-  assert.equal(go("shipped", "revert").patch.status, "preparing"); // a wrong shipped mark (for example from a tracking CSV) must be undoable
-  assert.equal(go("delivered", "revert").patch.status, "shipped");
   assert.equal(go("confirmed", "prepare").patch.status, "preparing");
   assert.equal(go("confirmed", "ship").patch.trackingNum, "1Z999");
   assert.equal(go("preparing", "ship", { trackingNum: "OLD" }).patch.trackingNum, "1Z999");
