@@ -43,6 +43,16 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow read, write: if true;
     }
+    // Phase 1: the order server (firebase-admin, not bound by these rules) writes these; the admin page reads them.
+    // Subcollections are not covered by match /orders/{orderId}, so events need their own match.
+    match /orders/{orderId}/events/{eventId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /stockLog/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
     match /{document=**} {
       allow read, write: if false;
     }
