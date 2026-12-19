@@ -680,7 +680,7 @@ export default function NovoMarket() {
     if (!alreadyDeducted) {
       // Stock check
       const issues = checkStock(items);
-      if (issues) { setStockError(issues); return; }
+      if (issues) { setStockError(issues); setIsPaying(false); return; }
 
       // Deduct stock atomically (prevents race conditions)
       try { await deductStockTransaction(items.map(it => ({ id: it.id, qty: it.qty, name: it.name, ...(it.variant ? { variant: it.variant } : {}) }))); } catch (e) { console.error("Stock deduction failed:", e); setStockError(typeof e === "string" ? e : (lang === "ko" ? "재고 차감 실패. 다시 시도해주세요." : "Stock deduction failed. Please try again.")); setIsPaying(false); return; }

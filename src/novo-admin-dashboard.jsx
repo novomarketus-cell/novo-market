@@ -65,6 +65,10 @@ function ProductFormModal({ initialData, initialCategories, editPid, onDone, onC
   const [pendingFiles, setPendingFiles] = useState([]);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
+  const initialSnap = useRef(null);
+  if (initialSnap.current === null) initialSnap.current = JSON.stringify(pf);
+  const isDirty = () => pendingFiles.length > 0 || JSON.stringify(pf) !== initialSnap.current;
+  const handleClose = () => { if (isDirty() && !window.confirm("저장하지 않은 변경 내용이 있습니다.\n닫으면 입력한 내용이 사라집니다. 그래도 닫으시겠습니까?")) return; onClose(); };
   const [customColor, setCustomColor] = useState({bg:"#FFFFFF",fg:"#333333"});
   const handleFileSelect = (files) => {
     const max = 20 - (pf.media || []).length;
@@ -76,12 +80,27 @@ function ProductFormModal({ initialData, initialCategories, editPid, onDone, onC
   };
   const handleSave = async () => {
     const errors = [];
+    const zeros = [];
+    const blank = v => String(v ?? "").trim() === "";
+    const tooBad = (v, name) => { if (blank(v)) errors.push(name + "을(를) 입력하세요"); else if (!Number.isFinite(Number(v))) errors.push(name + "은(는) 숫자여야 합니다"); else if (Number(v) < 0) errors.push(name + "은(는) 0 이상이어야 합니다"); else return false; return true; };
     if (!pf.nameEn || !pf.nameKo) errors.push("제품명을 입력하세요");
-    if (Number(pf.price) < 0) errors.push("가격은 0 이상이어야 합니다");
+    const vRows = (pf.variants || []).map((v, i) => ({ v, n: i + 1 })).filter(({ v }) => !(blank(v.label) && blank(v.price)));
+    const hasVariants = vRows.length > 0;
+    // With options the customer page takes the price from the options, so the main price may stay empty
+    if (!(hasVariants && blank(pf.price))) { if (!tooBad(pf.price, "가격($)") && Number(pf.price) === 0) zeros.push("가격($)이 0입니다. 고객 화면에는 구매 버튼 대신 '인스타그램으로 가격 묻기'가 나오고, 장바구니에 담을 수 없습니다."); }
     if (Number(pf.stock) < 0) errors.push("재고는 0 이상이어야 합니다");
-    if (pf.sale && Number(pf.salePrice) <= 0) errors.push("세일가격을 입력하세요");
-    if (pf.sale && Number(pf.salePrice) >= Number(pf.price)) errors.push("세일가격은 정가보다 낮아야 합니다");
-    if (errors.length > 0) { setMsg(errors.join(", ")); setTimeout(()=>setMsg(""),3000); return; }
+    if (pf.sale) { if (!tooBad(pf.salePrice, "세일 가격")) { if (Number(pf.salePrice) === 0) errors.push("세일 가격은 0보다 커야 합니다 (세일을 끄려면 '세일' 체크를 해제하세요)"); else if (Number(pf.price) > 0 && Number(pf.salePrice) >= Number(pf.price)) errors.push("세일가격은 정가보다 낮아야 합니다"); } }
+    vRows.forEach(({ v, n }) => {
+      if (blank(v.label)) { errors.push(`옵션 ${n}번: 옵션명을 입력하세요`); return; }
+      if (!tooBad(v.price, `옵션 ${n}번(${v.label}) 가격`) && Number(v.price) === 0) errors.push(`옵션 ${n}번(${v.label}) 가격은 0보다 커야 합니다`); // the customer page would sell a 0-priced option for $0
+    });
+    (pf.tiered || []).forEach((t, i) => {
+      if (blank(t.qty) && blank(t.price)) return;
+      if (blank(t.qty) || !(Number(t.qty) > 0)) errors.push(`수량별 할인 ${i + 1}번: 수량을 1 이상으로 입력하세요`);
+      if (!tooBad(t.price, `수량별 할인 ${i + 1}번 가격`) && Number(t.price) === 0) errors.push(`수량별 할인 ${i + 1}번 가격은 0보다 커야 합니다`);
+    });
+    if (errors.length > 0) { setMsg("저장되지 않았습니다. 확인해 주세요: " + errors.join(" / ")); setTimeout(()=>setMsg(""),8000); return; }
+    if (zeros.length > 0 && !window.confirm(zeros.join("\n") + "\n\n정말 이대로 저장하시겠습니까?")) return;
     setSaving(true);
     try {
       const productId = editPid || `p${Date.now()}`;
@@ -89,10 +108,10 @@ function ProductFormModal({ initialData, initialCategories, editPid, onDone, onC
       let failedUploads = 0;
       for (const {index,file} of pendingFiles) { try { const url = await uploadProductMedia(productId,file,index); if(updatedMedia[index]) updatedMedia[index]={...updatedMedia[index],url,fileName:file.name}; } catch(err){failedUploads++;console.error("Upload failed:",err);} }
       const cleanMedia = updatedMedia.filter(m=>m.url&&!m.url.startsWith("data:")).map(m=>({type:m.type||"image",url:m.url,alt:m.alt||"",...(m.poster?{poster:m.poster}:{})}));
-      const data = { category:pf.category, brand:pf.brand||"", nameEn:pf.nameEn, nameKo:pf.nameKo, price:Number(pf.price)||0, stock:Number(pf.stock)||0, image:pf.image||"📦", sale:pf.sale||false, salePrice:Number(pf.salePrice)||0, active:pf.active!==false, media:cleanMedia, tiered:(pf.tiered||[]).map(t=>({qty:Number(t.qty),price:Number(t.price)})), mixMatch:!!pf.mixMatch, minQty:Number(pf.minQty)||0, descKo:pf.descKo||"", descEn:pf.descEn||"", tags:pf.tags||[], variants:(pf.variants||[]).filter(v=>v.label&&v.price).map(v=>({label:v.label,price:Number(v.price),stock:Number(v.stock)||0})) };
+      const data = { category:pf.category, brand:pf.brand||"", nameEn:pf.nameEn, nameKo:pf.nameKo, price:Number(pf.price)||0, stock:Number(pf.stock)||0, image:pf.image||"📦", sale:pf.sale||false, salePrice:Number(pf.salePrice)||0, active:pf.active!==false, media:cleanMedia, tiered:(pf.tiered||[]).filter(t=>!(String(t.qty??"").trim()===""&&String(t.price??"").trim()==="")).map(t=>({qty:Number(t.qty),price:Number(t.price)})), mixMatch:!!pf.mixMatch, minQty:Number(pf.minQty)||0, descKo:pf.descKo||"", descEn:pf.descEn||"", tags:pf.tags||[], variants:(pf.variants||[]).filter(v=>v.label&&String(v.price??"").trim()!=="").map(v=>({label:v.label,price:Number(v.price),stock:Number(v.stock)||0})) };
       if (editPid) await updateProduct(editPid, data); else await addProduct({id:productId,...data});
-      onDone(failedUploads > 0 ? `저장됨 · 사진/영상 ${failedUploads}개는 올리지 못했습니다. 다시 올려 주세요` : editPid ? "수정 완료" : "추가 완료");
-    } catch(err) { setMsg("저장 실패: "+err.message); }
+      onDone(failedUploads > 0 ? `저장됨 · 사진/영상 ${failedUploads}개는 올리지 못했습니다. 다시 올려 주세요` : editPid ? "수정 완료" : "추가 완료", failedUploads > 0);
+    } catch(err) { setMsg("저장 실패: 아무것도 저장되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요. ("+(err&&err.message||"알 수 없는 오류")+")"); }
     setSaving(false);
   };
   return (
@@ -100,9 +119,8 @@ function ProductFormModal({ initialData, initialCategories, editPid, onDone, onC
       <div style={{background:"#FFF",borderRadius:16,maxWidth:520,width:"100%",maxHeight:"85vh",overflow:"auto",padding:24}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
           <h3 style={{margin:0,fontSize:18,fontWeight:700}}>{editPid?"제품 수정":"새 제품 추가"}</h3>
-          <button onClick={onClose} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",color:C.tLight}}>✕</button>
+          <button onClick={handleClose} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",color:C.tLight}}>✕</button>
         </div>
-        {msg&&<div style={{background:C.dLight,color:C.danger,padding:"8px 12px",borderRadius:8,fontSize:12,marginBottom:12}}>{msg}</div>}
         <div style={{marginBottom:12}}><label style={LBL}>브랜드 (Brand)</label><input value={pf.brand||""} onChange={e=>setPf(p=>({...p,brand:e.target.value}))} type="text" placeholder="예: 베베쿡, 짱죽, 맘마밀" style={INP}/></div>
         <div style={{marginBottom:12}}><label style={LBL}>제품명 (한국어)</label><input value={pf.nameKo} onChange={e=>setPf(p=>({...p,nameKo:e.target.value}))} type="text" style={INP}/></div>
         <div style={{marginBottom:12}}><label style={LBL}>Product Name (EN)</label><input value={pf.nameEn} onChange={e=>setPf(p=>({...p,nameEn:e.target.value}))} type="text" style={INP}/></div>
@@ -156,7 +174,8 @@ function ProductFormModal({ initialData, initialCategories, editPid, onDone, onC
           {(pf.variants||[]).map((v,i)=>(<div key={i} style={{display:"flex",gap:6,marginBottom:6,alignItems:"center"}}><div style={{flex:2}}><input value={v.label} onChange={e=>setPf(p=>{const nv=[...(p.variants||[])];nv[i]={...nv[i],label:e.target.value};return{...p,variants:nv};})} type="text" placeholder="옵션명 (예: 30봉)" style={{...INP,padding:"6px 10px",fontSize:12}}/></div><span style={{fontSize:12,color:C.tLight}}>→</span><div style={{flex:1}}><input value={v.price} onChange={e=>setPf(p=>{const nv=[...(p.variants||[])];nv[i]={...nv[i],price:e.target.value};return{...p,variants:nv};})} type="number" step="0.01" placeholder="가격($)" style={{...INP,padding:"6px 10px",fontSize:12}}/></div><div style={{flex:1}}><input value={v.stock==null?"":v.stock} onChange={e=>setPf(p=>{const nv=[...(p.variants||[])];nv[i]={...nv[i],stock:e.target.value};return{...p,variants:nv};})} type="number" placeholder="재고" style={{...INP,padding:"6px 10px",fontSize:12}}/></div><button onClick={()=>setPf(p=>{const nv=[...(p.variants||[])];nv.splice(i,1);return{...p,variants:nv};})} style={{...BTNS,padding:"4px 8px",background:C.danger}}>✕</button></div>))}
           <button onClick={()=>setPf(p=>({...p,variants:[...(p.variants||[]),{label:"",price:"",stock:""}]}))} style={{...BTNS,background:"#8E44AD",marginTop:4}}>+ 옵션 추가</button>
         </div>
-        <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:16}}><button onClick={onClose} style={{...BTN,background:"transparent",color:C.primary,border:`1px solid ${C.primary}`}}>취소</button><button onClick={handleSave} disabled={saving} style={{...BTN,opacity:saving?0.5:1}}>{saving?"저장 중...":"저장"}</button></div>
+        {msg&&<div role="alert" style={{background:C.dLight,color:C.danger,padding:"8px 12px",borderRadius:8,fontSize:12,marginTop:16}}>{msg}</div>}
+        <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:16}}><button onClick={handleClose} style={{...BTN,background:"transparent",color:C.primary,border:`1px solid ${C.primary}`}}>취소</button><button onClick={handleSave} disabled={saving} style={{...BTN,opacity:saving?0.5:1}}>{saving?"저장 중...":"저장"}</button></div>
       </div>
     </div>
   );
@@ -227,7 +246,7 @@ function AdminDashboard({onLogout}) {
   const [tab,setTab]=useState("dashboard");const [products,setProducts]=useState([]);const [orders,setOrders]=useState([]);const [promos,setPromos]=useState([]);const [categories,setCategories]=useState({});const [loaded,setLoaded]=useState(false);
   const [showPF,setShowPF]=useState(false);const [editPid,setEditPid]=useState(null);const [pfInitial,setPfInitial]=useState(null);
   const [showPrF,setShowPrF]=useState(false);const [editPrCode,setEditPrCode]=useState(null);const [showCatF,setShowCatF]=useState(false);const [catForm,setCatForm]=useState({id:"",nameKo:"",nameEn:""});const [editCatId,setEditCatId]=useState(null);
-  const [oFilter,setOFilter]=useState("all");const [search,setSearch]=useState("");const [notif,setNotif]=useState("");const [prf,setPrf]=useState({code:"",type:"percent",value:0,minOrder:0,active:true});
+  const [oFilter,setOFilter]=useState("all");const [search,setSearch]=useState("");const [notif,setNotif]=useState("");const [notifErr,setNotifErr]=useState(false);const notiTimer=useRef(null);const [prf,setPrf]=useState({code:"",type:"percent",value:0,minOrder:0,active:true});
   const trackingTimers=useRef({});const stockTimers=useRef({});
   useEffect(()=>()=>{Object.values(trackingTimers.current).forEach(clearTimeout);Object.values(stockTimers.current).forEach(clearTimeout);},[]);
   const [dragIdx,setDragIdx]=useState(null);const [dragOverIdx,setDragOverIdx]=useState(null);
@@ -244,35 +263,37 @@ function AdminDashboard({onLogout}) {
     return()=>unsubs.forEach(u=>u());
   },[]);
 
-  const noti=m=>{setNotif(m);setTimeout(()=>setNotif(""),3000);};
+  const noti=(m,isErr)=>{setNotif(m);setNotifErr(!!isErr);if(notiTimer.current)clearTimeout(notiTimer.current);notiTimer.current=setTimeout(()=>setNotif(""),isErr?9000:3000);};
+  const errTxt=e=>e&&e.message?` (${e.message})`:"";
+  const failMsg=(what,e)=>noti(`${what} 실패 — 저장되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);
   const stats=useMemo(()=>{const now=new Date();const todayStr=now.toISOString().slice(0,10);const weekAgo=new Date(now);weekAgo.setDate(weekAgo.getDate()-7);const getDate=o=>o.createdAt?.toDate?o.createdAt.toDate():o.createdAt?new Date(o.createdAt):null;const active=orders.filter(o=>o.status!=="cancelled");const paid=active.filter(o=>o.status!=="pending_payment");return{today:active.filter(o=>{const d=getDate(o);return d&&d.toISOString().slice(0,10)===todayStr;}).length,todayRev:paid.filter(o=>{const d=getDate(o);return d&&d.toISOString().slice(0,10)===todayStr;}).reduce((s,o)=>s+(o.total||0),0),weekRev:paid.filter(o=>{const d=getDate(o);return d&&d>=weekAgo;}).reduce((s,o)=>s+(o.total||0),0),totalRev:paid.reduce((s,o)=>s+(o.total||0),0),pending:orders.filter(o=>o.status==="pending_payment"||o.status==="payment_submitted").length,lowStock:products.filter(p=>p.stock>0&&p.stock<=5).length,oos:products.filter(p=>p.stock===0).length,activeOrders:active.length};},[orders,products]);
   const fOrders=useMemo(()=>orders.filter(o=>(oFilter==="all"||o.status===oFilter)&&(!search||(o.orderNum||"").toLowerCase().includes(search.toLowerCase())||(o.customer?.name||"").toLowerCase().includes(search.toLowerCase())||(o.phone||"").includes(search))).sort((a,b)=>{const da=a.createdAt?.toDate?a.createdAt.toDate():a.createdAt?new Date(a.createdAt):new Date(0);const db2=b.createdAt?.toDate?b.createdAt.toDate():b.createdAt?new Date(b.createdAt):new Date(0);return db2-da;}),[orders,oFilter,search]);
 
   const exportCSV=()=>{const s=orders.filter(o=>o.status==="confirmed"||o.status==="preparing");if(!s.length){noti("배송할 주문이 없습니다");return;}const csv="Order Number,Name,Address,City,State,ZIP,Phone,Items,Total,Delivery,Gate Code\n"+s.map(o=>`${o.orderNum},"${o.customer?.name}","${o.customer?.address}","${o.customer?.city}",${o.customer?.state},${o.customer?.zip},"${o.phone}","${(o.items||[]).map(i=>`${i.name} x${i.qty}`).join("; ")}",${(o.total||0).toFixed(2)},${o.deliveryMethod||"delivery"},${o.customer?.gateCode||""}`).join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`novo_shipping_${new Date().toISOString().slice(0,10)}.csv`;a.click();noti(`${s.length}건 CSV 다운로드`);};
-  const handleDeleteProduct=async id=>{try{await deleteProduct(id);noti("제품 삭제 완료");}catch{noti("삭제 실패");}};
+  const handleDeleteProduct=async id=>{const pr=products.find(x=>x.id===id);if(!window.confirm(`"${pr?.nameKo||pr?.nameEn||id}" 제품을 삭제하시겠습니까?\n삭제하면 되돌릴 수 없습니다.`))return;try{await deleteProduct(id);noti("제품 삭제 완료");}catch(e){noti(`제품 삭제 실패 — 삭제되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}};
   const handleOrderStatus=async(docId,newStatus,label,orderItems)=>{
     // Find current order to validate transition
     const currentOrder=orders.find(o=>o._docId===docId);
     const currentStatus=currentOrder?.status;
-    if(currentStatus&&VALID_TRANSITIONS[currentStatus]&&!VALID_TRANSITIONS[currentStatus].includes(newStatus)){noti(`잘못된 상태 전환: ${STATUS[currentStatus]?.label||currentStatus} → ${STATUS[newStatus]?.label||newStatus}`);return;}
-    try{if(newStatus==="cancelled"&&orderItems&&orderItems.length>0){const needsRestock=currentStatus&&currentStatus!=="pending_payment";await cancelOrderWithRestock(docId,needsRestock?orderItems.map(i=>({id:i.id||i.productId,qty:i.qty,...(i.variant?{variant:i.variant}:{})})):[]);noti(`→ ${label} ${needsRestock?"(재고 복원됨)":""}`);}else{await updateOrderStatus(docId,newStatus);noti(`→ ${label}`);}}catch(err){noti("상태 변경 실패: "+err.message);}
+    if(currentStatus&&VALID_TRANSITIONS[currentStatus]&&!VALID_TRANSITIONS[currentStatus].includes(newStatus)){noti(`잘못된 상태 전환: ${STATUS[currentStatus]?.label||currentStatus} → ${STATUS[newStatus]?.label||newStatus} (변경되지 않았습니다)`,true);return;}
+    try{if(newStatus==="cancelled"&&orderItems&&orderItems.length>0){const needsRestock=currentStatus&&currentStatus!=="pending_payment";await cancelOrderWithRestock(docId,needsRestock?orderItems.map(i=>({id:i.id||i.productId,qty:i.qty,...(i.variant?{variant:i.variant}:{})})):[]);noti(`→ ${label} ${needsRestock?"(재고 복원됨)":""}`);}else{await updateOrderStatus(docId,newStatus);noti(`→ ${label}`);}}catch(err){noti(`주문 상태 변경 실패 — 변경되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(err)}`,true);}
   };
-  const handleTrackingUpdate=(docId,val)=>{setOrders(prev=>prev.map(o=>o._docId===docId?{...o,trackingNum:val}:o));if(trackingTimers.current[docId])clearTimeout(trackingTimers.current[docId]);trackingTimers.current[docId]=setTimeout(async()=>{try{await updateOrderField(docId,{trackingNum:val});}catch{}},800);};
-  const handleStockChange=(pid,val)=>{const s=Math.max(0,val);setProducts(prev=>prev.map(p=>p.id===pid?{...p,stock:s}:p));if(stockTimers.current[pid])clearTimeout(stockTimers.current[pid]);stockTimers.current[pid]=setTimeout(async()=>{try{await updateProduct(pid,{stock:s});}catch{}},500);};
-  const handleSavePromo=async()=>{if(!prf.code){noti("코드 입력");return;}try{if(editPrCode)await updatePromo(prf.code,{...prf});else await addPromo({...prf});noti(editPrCode?"수정 완료":"추가 완료");setShowPrF(false);}catch{noti("저장 실패");}};
-  const handleTrackingCSV=async(file)=>{if(!file)return;const text=await file.text();const lines=text.split("\n").map(l=>l.split(",").map(c=>c.trim().replace(/^"|"$/g,"")));if(lines.length<2){noti("CSV 데이터 없음");return;}const headers=lines[0].map(h=>h.toLowerCase());const orderIdx=headers.findIndex(h=>h.includes("order"));const trackIdx=headers.findIndex(h=>h.includes("track"));if(orderIdx===-1||trackIdx===-1){noti("Order Number 또는 Tracking Number 컬럼을 찾을 수 없습니다");return;}let matched=0;for(let i=1;i<lines.length;i++){const row=lines[i];if(!row||row.length<=Math.max(orderIdx,trackIdx))continue;const orderNum=row[orderIdx]?.trim();const tracking=row[trackIdx]?.trim();if(!orderNum||!tracking)continue;const found=orders.find(o=>o.orderNum===orderNum);if(found&&found._docId){try{await updateOrderField(found._docId,{trackingNum:tracking,status:"shipped"});matched++;}catch(e){console.error(e);}}}noti(`${matched}건 트래킹 업데이트 완료`);};
-  const handleDeletePromo=async code=>{try{await deletePromo(code);noti("삭제 완료");}catch{noti("삭제 실패");}};
-  const handleSaveCategory=async()=>{if(!catForm.id||!catForm.nameKo){noti("ID와 이름을 입력하세요");return;}if(!editCatId&&categories[catForm.id]){noti("이미 존재하는 ID입니다");return;}try{await saveCategory(catForm.id,{nameKo:catForm.nameKo,nameEn:catForm.nameEn||catForm.id});noti(editCatId?"카테고리 수정 완료":"카테고리 추가 완료");setShowCatF(false);}catch{noti("저장 실패");}};
-  const handleDeleteCategory=async id=>{if(products.some(p=>p.category===id)){noti("해당 카테고리에 제품이 있어 삭제 불가");return;}try{await deleteCategory(id);noti("카테고리 삭제 완료");}catch{noti("삭제 실패");}};
+  const handleTrackingUpdate=(docId,val)=>{setOrders(prev=>prev.map(o=>o._docId===docId?{...o,trackingNum:val}:o));if(trackingTimers.current[docId])clearTimeout(trackingTimers.current[docId]);trackingTimers.current[docId]=setTimeout(async()=>{try{await updateOrderField(docId,{trackingNum:val});}catch(e){noti(`트래킹 번호 저장 실패 — 저장되지 않았습니다. 화면에 보이는 번호는 저장된 것이 아닙니다. 다시 입력해 주세요.${errTxt(e)}`,true);}},800);};
+  const handleStockChange=(pid,val)=>{const s=Math.max(0,val);setProducts(prev=>prev.map(p=>p.id===pid?{...p,stock:s}:p));if(stockTimers.current[pid])clearTimeout(stockTimers.current[pid]);stockTimers.current[pid]=setTimeout(async()=>{try{await updateProduct(pid,{stock:s});}catch(e){noti(`재고 저장 실패 — 변경이 저장되지 않았습니다. 화면의 숫자는 실제와 다를 수 있으니 새로고침해서 확인해 주세요.${errTxt(e)}`,true);}},500);};
+  const handleSavePromo=async()=>{if(!prf.code){noti("코드를 입력하세요",true);return;}try{if(editPrCode)await updatePromo(prf.code,{...prf});else await addPromo({...prf});noti(editPrCode?"수정 완료":"추가 완료");setShowPrF(false);}catch(e){failMsg("프로모션 저장",e);}};
+  const handleTrackingCSV=async(file)=>{if(!file)return;let text;try{text=await file.text();}catch(e){noti("CSV 파일을 읽지 못했습니다 — 아무것도 변경되지 않았습니다"+errTxt(e),true);return;}const lines=text.split("\n").map(l=>l.split(",").map(c=>c.trim().replace(/^"|"$/g,"")));if(lines.length<2){noti("CSV 데이터가 없습니다 (아무것도 변경되지 않았습니다)",true);return;}const headers=lines[0].map(h=>h.toLowerCase());const orderIdx=headers.findIndex(h=>h.includes("order"));const trackIdx=headers.findIndex(h=>h.includes("track"));if(orderIdx===-1||trackIdx===-1){noti("Order Number 또는 Tracking Number 컬럼을 찾을 수 없습니다 (아무것도 변경되지 않았습니다)",true);return;}let matched=0;let failed=0;for(let i=1;i<lines.length;i++){const row=lines[i];if(!row||row.length<=Math.max(orderIdx,trackIdx))continue;const orderNum=row[orderIdx]?.trim();const tracking=row[trackIdx]?.trim();if(!orderNum||!tracking)continue;const found=orders.find(o=>o.orderNum===orderNum);if(found&&found._docId){try{await updateOrderField(found._docId,{trackingNum:tracking,status:"shipped"});matched++;}catch(e){failed++;console.error(e);}}}if(failed>0)noti(`트래킹 ${matched}건 저장됨, ${failed}건 저장 실패 — 실패한 주문은 변경되지 않았습니다. 다시 시도해 주세요.`,true);else if(matched===0)noti("일치하는 주문이 없어 아무것도 변경되지 않았습니다",true);else noti(`${matched}건 트래킹 업데이트 완료`);};
+  const handleDeletePromo=async code=>{if(!window.confirm(`프로모션 코드 "${code}"를 삭제하시겠습니까?\n삭제하면 되돌릴 수 없습니다.`))return;try{await deletePromo(code);noti("삭제 완료");}catch(e){noti(`프로모션 삭제 실패 — 삭제되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}};
+  const handleSaveCategory=async()=>{if(!catForm.id||!catForm.nameKo){noti("ID와 이름을 입력하세요",true);return;}if(!editCatId&&categories[catForm.id]){noti("이미 존재하는 ID입니다",true);return;}try{await saveCategory(catForm.id,{nameKo:catForm.nameKo,nameEn:catForm.nameEn||catForm.id});noti(editCatId?"카테고리 수정 완료":"카테고리 추가 완료");setShowCatF(false);}catch(e){failMsg("카테고리 저장",e);}};
+  const handleDeleteCategory=async id=>{if(products.some(p=>p.category===id)){noti("해당 카테고리에 제품이 있어 삭제할 수 없습니다 (삭제되지 않았습니다)",true);return;}if(!window.confirm(`카테고리 "${categories[id]||id}"를 삭제하시겠습니까?\n삭제하면 되돌릴 수 없습니다.`))return;try{await deleteCategory(id);noti("카테고리 삭제 완료");}catch(e){noti(`카테고리 삭제 실패 — 삭제되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}};
   const getOrderDate=o=>{if(o.createdAt?.toDate)return o.createdAt.toDate().toLocaleDateString("ko-KR");if(o.createdAt)return new Date(o.createdAt).toLocaleDateString("ko-KR");return"";};
   const openProductForm=product=>{const init=product?{...product}:{id:`p${Date.now()}`,category:Object.keys(categories)[0]||"babyfood",brand:"",nameEn:"",nameKo:"",price:0,stock:0,image:"📦",sale:false,salePrice:0,active:true,media:[],tiered:[],descKo:"",descEn:"",tags:[],variants:[]};setPfInitial(init);setEditPid(product?product.id:null);setShowPF(true);};
-  const handleProductDone=message=>{setShowPF(false);noti(message);};
+  const handleProductDone=(message,isWarn)=>{setShowPF(false);noti(message,isWarn);};
 
   return (
     <div style={{fontFamily:"'DM Sans',sans-serif",background:C.bg,minHeight:"100vh"}}>
       <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display&display=swap" rel="stylesheet"/>
       <style>{`@keyframes si{from{transform:translateX(100px);opacity:0}to{transform:translateX(0);opacity:1}}input:focus,select:focus,textarea:focus{border-color:#2D5A3D!important}@media(max-width:600px){.novo-admin-content{padding:12px!important}}`}</style>
-      {notif&&<div style={{position:"fixed",top:16,right:16,background:C.primary,color:"#FFF",padding:"12px 20px",borderRadius:10,fontSize:13,fontWeight:600,zIndex:2000,boxShadow:"0 4px 20px rgba(0,0,0,.2)",animation:"si .3s ease"}}>✓ {notif}</div>}
+      {notif&&<div role={notifErr?"alert":"status"} style={{position:"fixed",top:16,right:16,maxWidth:"min(380px,calc(100vw - 32px))",background:notifErr?C.danger:C.primary,color:"#FFF",padding:"12px 20px",borderRadius:10,fontSize:13,fontWeight:600,zIndex:2000,boxShadow:"0 4px 20px rgba(0,0,0,.2)",animation:"si .3s ease",lineHeight:1.4}}>{notifErr?"✕":"✓"} {notif}</div>}
       <div style={{background:"#1B2A3D",padding:"12px 20px",display:"flex",alignItems:"center",justifyContent:"space-between"}}><div style={{display:"flex",alignItems:"center",gap:12}}><span style={{fontSize:20}}>🌿</span><span style={{fontFamily:"'DM Serif Display',serif",color:"#FFF",fontSize:18}}>NOVO MARKET</span><span style={{color:"rgba(255,255,255,.5)",fontSize:12}}>Admin</span></div><div style={{display:"flex",alignItems:"center",gap:10}}>{stats.pending>0&&<span style={{background:C.warn,color:"#FFF",borderRadius:12,padding:"4px 10px",fontSize:11,fontWeight:700}}>⚠ {stats.pending} pending</span>}<button onClick={onLogout} style={{...BTNS,background:"transparent",color:"rgba(255,255,255,.5)",border:"1px solid rgba(255,255,255,.2)"}}>로그아웃</button></div></div>
       <div style={{background:"#FFF",borderBottom:`1px solid ${C.border}`,display:"flex",overflowX:"auto",padding:"0 12px"}}>{TABS.map(t=><button key={t.k} onClick={()=>setTab(t.k)} style={{padding:"14px 16px",border:"none",background:"none",cursor:"pointer",fontSize:13,fontWeight:tab===t.k?700:500,color:tab===t.k?C.primary:C.tLight,borderBottom:tab===t.k?`3px solid ${C.primary}`:"3px solid transparent",fontFamily:"'DM Sans',sans-serif",whiteSpace:"nowrap"}}>{t.i} {t.l}</button>)}</div>
       <div style={{padding:20,maxWidth:1100,margin:"0 auto"}}>
@@ -304,7 +325,7 @@ function AdminDashboard({onLogout}) {
             if(dragIdx===null||dragIdx===targetIdx){setDragIdx(null);setDragOverIdx(null);return;}
             const next=[...sorted];const[moved]=next.splice(dragIdx,1);next.splice(targetIdx,0,moved);
             setDragIdx(null);setDragOverIdx(null);
-            try{await reorderProducts(next.map(p=>p.id));noti(`${moved.nameKo}: #${dragIdx+1} → #${targetIdx+1}`);}catch{noti("순서 변경 실패");}
+            try{await reorderProducts(next.map(p=>p.id));noti(`${moved.nameKo}: #${dragIdx+1} → #${targetIdx+1}`);}catch(e){noti(`순서 변경 실패 — 순서가 저장되지 않았습니다. 새로고침해서 확인해 주세요.${errTxt(e)}`,true);}
           };
           // direction indicator
           const getDir=(from,to)=>{
@@ -419,7 +440,7 @@ function AdminDashboard({onLogout}) {
             if(iDragIdx===null||iDragIdx===targetIdx){setIDragIdx(null);setIDragOverIdx(null);return;}
             const next=[...iSorted];const[moved]=next.splice(iDragIdx,1);next.splice(targetIdx,0,moved);
             setIDragIdx(null);setIDragOverIdx(null);
-            try{await reorderProducts(next.map(p=>p.id));noti(`${moved.nameKo}: #${iDragIdx+1} → #${targetIdx+1}`);}catch{noti("순서 변경 실패");}
+            try{await reorderProducts(next.map(p=>p.id));noti(`${moved.nameKo}: #${iDragIdx+1} → #${targetIdx+1}`);}catch(e){noti(`순서 변경 실패 — 순서가 저장되지 않았습니다. 새로고침해서 확인해 주세요.${errTxt(e)}`,true);}
           };
           const iGetDir=(from,to)=>{if(from===null||to===null||from===to)return null;return to<from?"⬆ 위로":"⬇ 아래로";};
           return <div><h2 style={{fontFamily:"'DM Serif Display',serif",fontSize:24,marginBottom:12}}>📋 재고 관리</h2>
@@ -454,7 +475,7 @@ function AdminDashboard({onLogout}) {
             {iDragIdx===idx&&<div style={{position:"absolute",top:4,right:8,background:C.primary,color:"#FFF",fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:8,zIndex:2}}>✊ 드래그 중</div>}
             <div style={{flexShrink:0,width:36,height:36,borderRadius:6,overflow:"hidden",background:"#F0EDE8",display:"flex",alignItems:"center",justifyContent:"center"}}>{p.media?.length>0&&p.media[0].url?<img src={p.media[0].url} alt="" style={{width:"100%",height:"100%",objectFit:"contain"}} loading="lazy" draggable={false}/>:<span style={{fontSize:18}}>{p.image||"📦"}</span>}</div>
             <div style={{flex:1,minWidth:0}}><div style={{fontSize:13,fontWeight:700,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.brand&&<span style={{fontSize:10,color:C.accent,fontWeight:600,marginRight:4}}>{p.brand}</span>}{p.nameKo}</div><div style={{fontSize:11,color:C.tLight}}>{categories[p.category]||p.category} · ${(p.sale?p.salePrice:p.price||0).toFixed(2)}</div></div>
-            {p.variants?.length>0?<div style={{display:"flex",flexDirection:"column",gap:4,flexShrink:0}} onMouseDown={e=>e.stopPropagation()}>{p.variants.map((v,vi)=><div key={vi} style={{display:"flex",gap:4,alignItems:"center"}}><span style={{fontSize:11,color:C.tLight,minWidth:50,textAlign:"right"}}>{v.label}</span><span style={{fontWeight:700,padding:"2px 8px",borderRadius:6,fontSize:11,background:(v.stock||0)===0?C.dLight:(v.stock||0)<=5?C.wLight:C.pLight,color:(v.stock||0)===0?C.danger:(v.stock||0)<=5?C.warn:C.primary,minWidth:24,textAlign:"center"}}>{v.stock||0}</span><button onClick={()=>{const nv=[...p.variants];nv[vi]={...nv[vi],stock:Math.max(0,(nv[vi].stock||0)-1)};updateProduct(p.id,{variants:nv}).then(()=>noti(`${p.nameKo} ${v.label}: ${nv[vi].stock}`));}} style={{...BTNS,padding:"3px 8px",fontSize:11,background:C.tLight}}>−</button><input value={v.stock||0} onChange={e=>{const val=Math.max(0,parseInt(e.target.value)||0);const nv=[...p.variants];nv[vi]={...nv[vi],stock:val};if(stockTimers.current[`${p.id}_${vi}`])clearTimeout(stockTimers.current[`${p.id}_${vi}`]);setProducts(prev=>prev.map(pr=>pr.id===p.id?{...pr,variants:nv}:pr));stockTimers.current[`${p.id}_${vi}`]=setTimeout(()=>{updateProduct(p.id,{variants:nv});},500);}} style={{width:36,textAlign:"center",border:`1px solid ${C.border}`,borderRadius:4,padding:2,fontSize:11,fontFamily:"'DM Sans',sans-serif"}}/><button onClick={()=>{const nv=[...p.variants];nv[vi]={...nv[vi],stock:(nv[vi].stock||0)+1};updateProduct(p.id,{variants:nv}).then(()=>noti(`${p.nameKo} ${v.label}: ${nv[vi].stock}`));}} style={{...BTNS,padding:"3px 8px",fontSize:11}}>+</button></div>)}</div>:<>
+            {p.variants?.length>0?<div style={{display:"flex",flexDirection:"column",gap:4,flexShrink:0}} onMouseDown={e=>e.stopPropagation()}>{p.variants.map((v,vi)=><div key={vi} style={{display:"flex",gap:4,alignItems:"center"}}><span style={{fontSize:11,color:C.tLight,minWidth:50,textAlign:"right"}}>{v.label}</span><span style={{fontWeight:700,padding:"2px 8px",borderRadius:6,fontSize:11,background:(v.stock||0)===0?C.dLight:(v.stock||0)<=5?C.wLight:C.pLight,color:(v.stock||0)===0?C.danger:(v.stock||0)<=5?C.warn:C.primary,minWidth:24,textAlign:"center"}}>{v.stock||0}</span><button onClick={()=>{const nv=[...p.variants];nv[vi]={...nv[vi],stock:Math.max(0,(nv[vi].stock||0)-1)};updateProduct(p.id,{variants:nv}).then(()=>noti(`${p.nameKo} ${v.label}: ${nv[vi].stock}`)).catch(e=>noti(`재고 저장 실패 — 변경이 저장되지 않았습니다.${errTxt(e)}`,true));}} style={{...BTNS,padding:"3px 8px",fontSize:11,background:C.tLight}}>−</button><input value={v.stock||0} onChange={e=>{const val=Math.max(0,parseInt(e.target.value)||0);const nv=[...p.variants];nv[vi]={...nv[vi],stock:val};if(stockTimers.current[`${p.id}_${vi}`])clearTimeout(stockTimers.current[`${p.id}_${vi}`]);setProducts(prev=>prev.map(pr=>pr.id===p.id?{...pr,variants:nv}:pr));stockTimers.current[`${p.id}_${vi}`]=setTimeout(()=>{updateProduct(p.id,{variants:nv}).catch(e=>noti(`재고 저장 실패 — 변경이 저장되지 않았습니다. 화면의 숫자는 실제와 다를 수 있으니 새로고침해서 확인해 주세요.${errTxt(e)}`,true));},500);}} style={{width:36,textAlign:"center",border:`1px solid ${C.border}`,borderRadius:4,padding:2,fontSize:11,fontFamily:"'DM Sans',sans-serif"}}/><button onClick={()=>{const nv=[...p.variants];nv[vi]={...nv[vi],stock:(nv[vi].stock||0)+1};updateProduct(p.id,{variants:nv}).then(()=>noti(`${p.nameKo} ${v.label}: ${nv[vi].stock}`)).catch(e=>noti(`재고 저장 실패 — 변경이 저장되지 않았습니다.${errTxt(e)}`,true));}} style={{...BTNS,padding:"3px 8px",fontSize:11}}>+</button></div>)}</div>:<>
             <span style={{fontWeight:700,padding:"3px 10px",borderRadius:6,fontSize:12,background:p.stock===0?C.dLight:p.stock<=5?C.wLight:C.pLight,color:p.stock===0?C.danger:p.stock<=5?C.warn:C.primary,flexShrink:0}}>{p.stock}</span>
             <div style={{display:"flex",gap:4,alignItems:"center",flexShrink:0}} onMouseDown={e=>e.stopPropagation()}><button onClick={()=>handleStockChange(p.id,p.stock-1)} style={{...BTNS,padding:"6px 10px",background:C.tLight}}>−</button><input value={p.stock} onChange={e=>handleStockChange(p.id,parseInt(e.target.value)||0)} style={{width:44,textAlign:"center",border:`1px solid ${C.border}`,borderRadius:6,padding:4,fontSize:13,fontFamily:"'DM Sans',sans-serif"}}/><button onClick={()=>handleStockChange(p.id,p.stock+1)} style={{...BTNS,padding:"6px 10px"}}>+</button></div></>}
           </div>)}</div></div>;
