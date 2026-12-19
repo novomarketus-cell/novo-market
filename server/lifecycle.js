@@ -31,6 +31,21 @@ const toMs = t => {
   return NaN;
 };
 const MAX_LINES = 100;
+
+// A phone number as digits only, for comparing: a US number's leading country code 1 is dropped,
+// so "(714) 555-0100", "714-555-0100" and "+1 714 555 0100" are all "7145550100".
+export const phoneDigitsOf = phone => {
+  const d = String(phone ?? "").replace(/\D/g, "");
+  return d.length === 11 && d[0] === "1" ? d.slice(1) : d;
+};
+
+// Whether a promo document can be used now: active === true and not past a readable expiry
+// (no expiry when expiresAt is absent, null or empty; an unreadable expiry is refused).
+export const promoUsable = (promo, now) => {
+  if (!promo || promo.active !== true) return false;
+  const expires = toMs(promo.expiresAt);
+  return expires == null || now <= expires;
+};
 // A planStock refusal as the caller reports it: a line it cannot read needs a person, a short product is out_of_stock.
 const stockFail = s => (s.issues.some(i => i.reason === "bad_qty") ? fail("needs_review") : fail("out_of_stock", { issues: s.issues }));
 
@@ -129,7 +144,7 @@ export const cleanInput = raw => {
   if (!merged.ok) return merged;
   const lines = merged.lines;
 
-  return { ok: true, input: { name, phone, email, igHandle, deliveryMethod, address, city, state, zip, gateCode, lang, promoCode, requestId, expectedTotal, lines } };
+  return { ok: true, input: { name, phone, phoneDigits: phoneDigitsOf(phone), email, igHandle, deliveryMethod, address, city, state, zip, gateCode, lang, promoCode, requestId, expectedTotal, lines } };
 };
 
 const totalsDetail = t => ({ subtotal: t.subtotal, discount: t.discount, shipping: t.shipping, total: t.total });
@@ -142,8 +157,7 @@ export const planCreate = ({ input, products, promo, code, token, now, openUnpai
   if (openUnpaid >= MAX_OPEN_UNPAID) return fail("too_many_open");
   let usePromo = null;
   if (input.promoCode) {
-    const expires = promo ? toMs(promo.expiresAt) : null;
-    if (!promo || promo.active !== true || (expires != null && !(now <= expires))) return fail("bad_promo"); // an unreadable expiry is refused too
+    if (!promoUsable(promo, now)) return fail("bad_promo");
     usePromo = promo;
   }
   const t = computeTotals({ products, lines: input.lines, promo: usePromo, deliveryMethod: input.deliveryMethod, zip: input.zip, lang: input.lang });
@@ -160,7 +174,7 @@ export const planCreate = ({ input, products, promo, code, token, now, openUnpai
     subtotal: t.subtotal, discount: t.discount, shipping: t.shipping, total: t.total,
     promo: promoSnapshot(usePromo),
     customer: { name: input.name, address: input.address, city: input.city, state: input.state, zip: input.zip, gateCode: input.gateCode },
-    phone: input.phone, email: input.email, igHandle: input.igHandle, lang: input.lang,
+    phone: input.phone, phoneDigits: input.phoneDigits ?? phoneDigitsOf(input.phone), email: input.email, igHandle: input.igHandle, lang: input.lang,
     stockDeducted: true, payDeadline: now + PAY_WINDOW_MS,
     paymentMethod: null, senderName: null, trackingNum: "",
     createdAt: now, updatedAt: now, cancelledAt: null, cancelledBy: null, legacyReview: null,

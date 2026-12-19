@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   PAY_WINDOW_MS, MAX_OPEN_UNPAID, cleanInput, planCreate, isExpired, planCustomer, planAdmin, publicView,
-  splitStatus, legacyReviewOf,
+  splitStatus, legacyReviewOf, phoneDigitsOf, promoUsable,
 } from "../server/lifecycle.js";
 
 const now = 1_800_000_000_000;
@@ -618,4 +618,34 @@ test("create, edit and cancel work for a product whose variants is an empty arra
   assert.deepEqual(c.order.items, [{ id: "puff", name: "퍼프", price: 20, qty: 2 }]);
   assert.equal(planCustomer(c.order, "edit", { lines: [{ id: "puff", qty: 1 }] }, products(), now).writes.puff.stock, 11);
   assert.deepEqual(planCustomer(c.order, "cancel", {}, products(), now).writes, { puff: { stock: 12 } });
+});
+
+// ---------- phone digits and promo rule (B2 fixes) ----------
+
+test("phoneDigitsOf keeps the 10 digits of a US number however it is written", () => {
+  for (const p of ["(714) 555-0100", "714-555-0100", "714.555.0100", "7145550100", "+1 714 555 0100", "1-714-555-0100"])
+    assert.equal(phoneDigitsOf(p), "7145550100", p);
+  assert.equal(phoneDigitsOf(""), "");
+  assert.equal(phoneDigitsOf(undefined), "");
+  assert.equal(phoneDigitsOf("+82 10 1234 5678"), "821012345678");
+});
+
+test("cleanInput and planCreate keep phoneDigits next to the phone as typed", () => {
+  assert.equal(input({ phone: "714-555-0100" }).phoneDigits, "7145550100");
+  assert.equal(input().phoneDigits, "7145550100");
+  const o = create({ phone: "+1 (714) 555-0100" }).order;
+  assert.equal(o.phone, "+1 (714) 555-0100");
+  assert.equal(o.phoneDigits, "7145550100");
+});
+
+test("promoUsable is the coupon rule planCreate uses", () => {
+  const p = extra => ({ code: "TEN", type: "percent", value: 10, active: true, ...extra });
+  assert.equal(promoUsable(p(), now), true);
+  assert.equal(promoUsable(null, now), false);
+  assert.equal(promoUsable(p({ active: "yes" }), now), false);
+  assert.equal(promoUsable(p({ expiresAt: now }), now), true);
+  assert.equal(promoUsable(p({ expiresAt: now - 1 }), now), false);
+  assert.equal(promoUsable(p({ expiresAt: { toMillis: () => now - 1 } }), now), false);
+  assert.equal(promoUsable(p({ expiresAt: "not a date" }), now), false);
+  for (const none of [undefined, null, ""]) assert.equal(promoUsable(p({ expiresAt: none }), now), true);
 });
