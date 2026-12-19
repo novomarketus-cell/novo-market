@@ -5,3 +5,9 @@ dist
 .vite
 .env
 .env.local
+*service-account*.json
+serviceAccount*.json
+.env.*
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
