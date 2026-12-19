@@ -188,6 +188,7 @@ const T = {
     name:"Full name", phone:"Phone number", addr:"Street address", gateCode:"Gate code (if any)", city:"City", state:"State", zipShort:"ZIP",
     addrWarn:"Please enter your address accurately. We are not responsible for deliveries to a wrong address.",
     submit:"Place order", submitting:"Placing order…", fillAll:"Please fill in every field",
+    shipWhen:"Ships within 1–2 days after we confirm your payment", shipTrack:"Once it ships, you can track it from Orders",
     reserveNotice:"Orders are not reserved or prepared until payment is confirmed. Please complete payment promptly.",
     cancelPolicy:"Cancellation policy",
     cancelText:"Orders can only be cancelled before payment is confirmed. Once payment is verified, cancellations are not accepted.",
@@ -274,6 +275,7 @@ const T = {
     name:"이름", phone:"전화번호", addr:"주소", gateCode:"게이트 코드 (있으면)", city:"도시", state:"주", zipShort:"ZIP",
     addrWarn:"주소를 정확히 적어 주세요. 잘못 적은 주소로 간 배송은 책임지지 않아요.",
     submit:"주문 넣기", submitting:"주문 넣는 중…", fillAll:"빈칸을 모두 채워 주세요",
+    shipWhen:"결제 확인 후 보통 1~2일 안에 보내요", shipTrack:"보내면 주문조회에서 운송장 번호로 배송을 확인할 수 있어요",
     reserveNotice:"결제 완료 전까지 주문은 예약되지 않으며, 포장 및 준비가 시작되지 않습니다. 빠른 결제 부탁드립니다.",
     cancelPolicy:"결제취소 정책",
     cancelText:"결제 확인 전에만 주문 취소가 가능합니다. 결제가 확인되면 취소가 불가합니다.",
@@ -1652,6 +1654,7 @@ export default function NovoMarket() {
                     <span style={{ flex: 1, minWidth: 0 }}>
                       <span style={{ display: "block", fontSize: 15, fontWeight: 700 }}>{a}{price && <span style={{ color: C.priD, marginLeft: 8 }}>{price}</span>}</span>
                       <span style={{ display: "block", fontSize: 13, color: C.mid, marginTop: 3, lineHeight: 1.45 }}>{b}</span>
+                      {on && k === "delivery" && <span style={{ display: "block", fontSize: 13, color: C.ink, marginTop: 8, lineHeight: 1.6 }}>{t.shipWhen}</span>}
                       {on && k === "buena_park" && <span style={{ display: "block", fontSize: 13, color: C.ink, marginTop: 8, lineHeight: 1.6 }}>{t.bpAddr}<br />{t.bpHours}</span>}
                     </span>
                     <span style={{ width: 24, height: 24, borderRadius: 12, boxSizing: "border-box", boxShadow: on ? "none" : "inset 0 0 0 1.5px #C7C7CC", background: on ? C.pri : C.wh, color: C.wh, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{on && <Ico size={13} sw={3}>{I.check}</Ico>}</span>
@@ -1727,6 +1730,7 @@ export default function NovoMarket() {
           {Array.isArray(stockError) ? stockError.map((e, i) => <div key={i}>{e.name}: {e.issue}</div>) : <div>{String(stockError)}</div>}
         </div>}
         <div style={{ ...NOTE, marginTop: 14 }}>{t.reserveNotice}</div>
+        {dm === "delivery" && <div style={{ ...NOTE, marginTop: 8 }}>{t.shipWhen}<br />{t.shipTrack}</div>}
         <h2 style={{ ...H2, margin: "28px 2px 10px" }}>{t.step1}</h2>
         <div style={{ display: "flex", gap: 6, background: C.fill, borderRadius: 999, padding: 4 }}>
           {[["venmo", "Venmo"], ["zelle", "Zelle"], ...(showCash ? [["cash", t.cash]] : [])].map(([k, label]) => (
