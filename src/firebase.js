@@ -4,9 +4,11 @@ import {
   signInWithEmailAndPassword,
   signOut as fbSignOut,
   onAuthStateChanged,
+  connectAuthEmulator,
 } from "firebase/auth";
 import {
   getFirestore,
+  connectFirestoreEmulator,
   collection,
   doc,
   onSnapshot,
@@ -23,6 +25,7 @@ import {
 } from "firebase/firestore";
 import {
   getStorage,
+  connectStorageEmulator,
   ref as storageRef,
   uploadBytes,
   getDownloadURL,
@@ -44,6 +47,13 @@ const db = getFirestore(app);
 const storage = getStorage(app);
 const auth = getAuth(app);
 
+// Local emulators only (npm run dev:emu). No effect unless the flag is set.
+if (import.meta.env.VITE_USE_EMULATORS === "1") {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  connectFirestoreEmulator(db, "127.0.0.1", 8080);
+  connectStorageEmulator(storage, "127.0.0.1", 9199);
+}
+
 // ═══════════════════════════════════════════
 // AUTH (Firebase Authentication — email/password)
 // ═══════════════════════════════════════════
@@ -61,6 +71,18 @@ export async function logoutAdmin() {
 // Returns an unsubscribe function.
 export function subscribeAuth(callback) {
   return onAuthStateChanged(auth, callback);
+}
+
+// ID token claims of a signed-in user. `true` forces a refresh, so a claim set
+// moments ago is not missing from a cached token.
+export async function getAdminClaims(user) {
+  return (await user.getIdTokenResult(true)).claims;
+}
+
+// Current user's ID token, or null when signed out.
+export async function getAdminIdToken() {
+  const user = auth.currentUser;
+  return user ? user.getIdToken() : null;
 }
 
 // ═══════════════════════════════════════════

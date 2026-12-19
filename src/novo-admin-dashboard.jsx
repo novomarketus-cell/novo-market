@@ -7,7 +7,9 @@ import {
   saveCategory, deleteCategory,
   addPromo, updatePromo, deletePromo,
   uploadProductMedia,
+  loginAdmin, logoutAdmin, subscribeAuth, getAdminClaims,
 } from "./firebase";
+import { adminGate } from "./adminGate";
 
 // MODULE-LEVEL CONSTANTS (never re-created)
 const STATUS = {
@@ -160,46 +162,59 @@ function ProductFormModal({ initialData, initialCategories, editPid, onDone, onC
 }
 
 // Admin Component
-const ADMIN_PASS = "5711";
-
 export default function Admin() {
-  const [authed, setAuthed] = useState(false);
-  const [passInput, setPassInput] = useState("");
-  const [passError, setPassError] = useState(false);
+  const [gate, setGate] = useState("loading");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  // Check sessionStorage for existing auth
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.sessionStorage.getItem("novo_admin_auth") === "true") setAuthed(true);
-  }, []);
-
-  const handleLogin = () => {
-    if (passInput === ADMIN_PASS) {
-      setAuthed(true);
-      setPassError(false);
-      if (typeof window !== "undefined") window.sessionStorage.setItem("novo_admin_auth", "true");
-    } else {
-      setPassError(true);
+  useEffect(() => subscribeAuth(async user => {
+    try {
+      setGate(adminGate(user, user ? await getAdminClaims(user) : null));
+    } catch {
+      setError("로그인 확인에 실패했습니다. 다시 시도해 주세요");
+      setGate("signed_out");
     }
+  }), []);
+
+  const handleLogin = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await loginAdmin(email, password);
+    } catch {
+      setError("이메일 또는 비밀번호가 틀렸습니다");
+    }
+    setBusy(false);
   };
 
-  if (!authed) return (
+  if (gate === "admin") return <AdminDashboard onLogout={logoutAdmin}/>;
+
+  return (
     <div style={{fontFamily:"'DM Sans',sans-serif",background:C.bg,minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center"}}>
       <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display&display=swap" rel="stylesheet"/>
       <div style={{background:"#FFF",borderRadius:16,padding:32,maxWidth:360,width:"100%",margin:16,boxShadow:"0 4px 24px rgba(0,0,0,.1)",textAlign:"center"}}>
         <div style={{fontSize:40,marginBottom:12}}>🌿</div>
         <h2 style={{fontFamily:"'DM Serif Display',serif",fontSize:22,marginBottom:4}}>NOVO MARKET</h2>
-        <div style={{fontSize:12,color:C.tLight,marginBottom:24}}>관리자 로그인</div>
-        <input value={passInput} onChange={e=>{setPassInput(e.target.value);setPassError(false);}} onKeyDown={e=>{if(e.key==="Enter")handleLogin();}} type="password" placeholder="비밀번호 입력" style={{...INP,textAlign:"center",fontSize:15,marginBottom:12}}/>
-        {passError&&<div style={{fontSize:12,color:C.danger,marginBottom:8}}>비밀번호가 틀렸습니다</div>}
-        <button onClick={handleLogin} style={{...BTN,width:"100%",padding:12,fontSize:14}}>로그인</button>
+        {gate === "loading" && <div style={{fontSize:12,color:C.tLight}}>확인 중…</div>}
+        {gate === "not_admin" && <>
+          <div style={{fontSize:14,color:C.danger,margin:"16px 0 20px"}}>관리자 계정이 아닙니다</div>
+          <button onClick={logoutAdmin} style={{...BTN,width:"100%",padding:12,fontSize:14}}>로그아웃</button>
+        </>}
+        {gate === "signed_out" && <>
+          <div style={{fontSize:12,color:C.tLight,marginBottom:24}}>관리자 로그인</div>
+          <input value={email} onChange={e=>{setEmail(e.target.value);setError("");}} onKeyDown={e=>{if(e.key==="Enter")handleLogin();}} type="email" placeholder="이메일" style={{...INP,textAlign:"center",fontSize:15,marginBottom:12}}/>
+          <input value={password} onChange={e=>{setPassword(e.target.value);setError("");}} onKeyDown={e=>{if(e.key==="Enter")handleLogin();}} type="password" placeholder="비밀번호" style={{...INP,textAlign:"center",fontSize:15,marginBottom:12}}/>
+          {error&&<div style={{fontSize:12,color:C.danger,marginBottom:8}}>{error}</div>}
+          <button onClick={handleLogin} disabled={busy} style={{...BTN,width:"100%",padding:12,fontSize:14,opacity:busy?0.5:1}}>로그인</button>
+        </>}
       </div>
     </div>
   );
-
-  return <AdminDashboard/>;
 }
 
-function AdminDashboard() {
+function AdminDashboard({onLogout}) {
   const [tab,setTab]=useState("dashboard");const [products,setProducts]=useState([]);const [orders,setOrders]=useState([]);const [promos,setPromos]=useState([]);const [categories,setCategories]=useState({});const [loaded,setLoaded]=useState(false);
   const [showPF,setShowPF]=useState(false);const [editPid,setEditPid]=useState(null);const [pfInitial,setPfInitial]=useState(null);
   const [showPrF,setShowPrF]=useState(false);const [editPrCode,setEditPrCode]=useState(null);const [showCatF,setShowCatF]=useState(false);const [catForm,setCatForm]=useState({id:"",nameKo:"",nameEn:""});const [editCatId,setEditCatId]=useState(null);
@@ -249,7 +264,7 @@ function AdminDashboard() {
       <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display&display=swap" rel="stylesheet"/>
       <style>{`@keyframes si{from{transform:translateX(100px);opacity:0}to{transform:translateX(0);opacity:1}}input:focus,select:focus,textarea:focus{border-color:#2D5A3D!important}@media(max-width:600px){.novo-admin-content{padding:12px!important}}`}</style>
       {notif&&<div style={{position:"fixed",top:16,right:16,background:C.primary,color:"#FFF",padding:"12px 20px",borderRadius:10,fontSize:13,fontWeight:600,zIndex:2000,boxShadow:"0 4px 20px rgba(0,0,0,.2)",animation:"si .3s ease"}}>✓ {notif}</div>}
-      <div style={{background:"#1B2A3D",padding:"12px 20px",display:"flex",alignItems:"center",justifyContent:"space-between"}}><div style={{display:"flex",alignItems:"center",gap:12}}><span style={{fontSize:20}}>🌿</span><span style={{fontFamily:"'DM Serif Display',serif",color:"#FFF",fontSize:18}}>NOVO MARKET</span><span style={{color:"rgba(255,255,255,.5)",fontSize:12}}>Admin</span></div><div style={{display:"flex",alignItems:"center",gap:10}}>{stats.pending>0&&<span style={{background:C.warn,color:"#FFF",borderRadius:12,padding:"4px 10px",fontSize:11,fontWeight:700}}>⚠ {stats.pending} pending</span>}<button onClick={()=>{if(typeof window!=="undefined")window.sessionStorage.removeItem("novo_admin_auth");window.location.reload();}} style={{...BTNS,background:"transparent",color:"rgba(255,255,255,.5)",border:"1px solid rgba(255,255,255,.2)"}}>로그아웃</button></div></div>
+      <div style={{background:"#1B2A3D",padding:"12px 20px",display:"flex",alignItems:"center",justifyContent:"space-between"}}><div style={{display:"flex",alignItems:"center",gap:12}}><span style={{fontSize:20}}>🌿</span><span style={{fontFamily:"'DM Serif Display',serif",color:"#FFF",fontSize:18}}>NOVO MARKET</span><span style={{color:"rgba(255,255,255,.5)",fontSize:12}}>Admin</span></div><div style={{display:"flex",alignItems:"center",gap:10}}>{stats.pending>0&&<span style={{background:C.warn,color:"#FFF",borderRadius:12,padding:"4px 10px",fontSize:11,fontWeight:700}}>⚠ {stats.pending} pending</span>}<button onClick={onLogout} style={{...BTNS,background:"transparent",color:"rgba(255,255,255,.5)",border:"1px solid rgba(255,255,255,.2)"}}>로그아웃</button></div></div>
       <div style={{background:"#FFF",borderBottom:`1px solid ${C.border}`,display:"flex",overflowX:"auto",padding:"0 12px"}}>{TABS.map(t=><button key={t.k} onClick={()=>setTab(t.k)} style={{padding:"14px 16px",border:"none",background:"none",cursor:"pointer",fontSize:13,fontWeight:tab===t.k?700:500,color:tab===t.k?C.primary:C.tLight,borderBottom:tab===t.k?`3px solid ${C.primary}`:"3px solid transparent",fontFamily:"'DM Sans',sans-serif",whiteSpace:"nowrap"}}>{t.i} {t.l}</button>)}</div>
       <div style={{padding:20,maxWidth:1100,margin:"0 auto"}}>
         {!loaded&&<div style={{textAlign:"center",padding:"60px 0",color:C.tLight}}><div style={{fontSize:40,marginBottom:12}}>⏳</div><div>Firebase 데이터 로딩 중...</div></div>}
