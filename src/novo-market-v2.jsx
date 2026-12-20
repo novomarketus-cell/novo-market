@@ -3,6 +3,8 @@ import { subscribeProducts, subscribeCategories } from "./firebase";
 import { orderApi } from "./api";
 import { computeTotals } from "./totals";
 import { FREE_SHIP, shippingFor } from "./shipping";
+import FramedImg from "./FramedImg";
+import { eunNeun } from "./korean";
 import { addMyOrder, listMyOrders, removeMyOrder, clearMyOrders, fetchMyOrders } from "./myOrders";
 import OrderView from "./order-view";
 import { planReorder } from "./reorder";
@@ -32,8 +34,6 @@ const formatPhone = (val) => {
   return `(${digits.slice(0,3)}) ${digits.slice(3,6)}-${digits.slice(6)}`;
 };
 const englishOnly = v => v.replace(/[^\x20-\x7E]/g, "");
-// 은/는 by the last Hangul syllable of a name (falls back to 은(는) when the name doesn't end in Hangul)
-const eunNeun = n => { const c = String(n).trim().replace(/\)$/, "").slice(-1).charCodeAt(0); return c >= 0xAC00 && c <= 0xD7A3 ? ((c - 0xAC00) % 28 ? "은" : "는") : "은(는)"; };
 // What this device remembers (cart, language, and checkout details only if the customer opted in). null when storage is blocked.
 const STORE = getStore();
 // Checkout details: only the fields persist.js lists (INFO_FIELDS) are read or written; the gate code is never kept.
@@ -50,6 +50,14 @@ const brandShort = b => (b || "").split(" ")[0] || "NOVO";
 const trackUrl = num => { const n = num.trim().toUpperCase(); return n.startsWith("1Z") ? CARRIERS.ups + n : n.length >= 20 ? CARRIERS.usps + n : CARRIERS.fedex + n; };
 const picOf = p => p && (p.media || []).find(m => m && m.url && m.type !== "video");
 const hasPic = p => !!picOf(p);
+// "Goes well with": the products the shop picked (relatedIds, in order; unknown or hidden ones skipped), then same-brand products to fill up to 6
+const relatedFor = (p, list) => {
+  const seen = new Set([p.id]); const out = [];
+  const add = q => { if (q && !seen.has(q.id) && out.length < 8) { seen.add(q.id); out.push(q); } };
+  (Array.isArray(p.relatedIds) ? p.relatedIds : []).forEach(id => add(list.find(x => x.id === id)));
+  if (out.length < 6) list.filter(x => p.brand && brandKey(x.brand) === brandKey(p.brand) && !soldOf(x)).forEach(x => out.length < 6 && add(x));
+  return out;
+};
 const hasVars = p => !!(p.variants && p.variants.length);
 const soldOf = isSoldOut;
 const orderOf = p => (typeof p.order === "number" ? p.order : 9999);
@@ -116,7 +124,7 @@ const T = {
     bulkHead:"Cheaper by the bundle.", bulkSub:"Add more, pay less for each.", bulkLine:(q, pr) => `${q}+ at ${pr} each`,
     brandsHead:"Brands.", brandsSub:n => `${n} brands from Korea.`, brandN:n => `${n} products`,
     howTitle:"First time here? Here's how ordering works",
-    how:[["Add to cart", "Pick items and choose how to get them."], ["Pay with Venmo or Zelle", "Put the order number in the memo."], ["We confirm and prepare", "We start once payment is confirmed. You can cancel until then."], ["Get your order", "Pick up at our Buena Park store, or get it shipped."]],
+    how:[["Add to cart", "Pick items and choose how to get them."], ["Pay with Venmo or Zelle", "Put the order number in the memo. Pickup orders pay ahead too · no cash."], ["We confirm and prepare", "We start once payment is confirmed. You can cancel until then."], ["Get your order", "Pick up at our Buena Park store, or get it shipped."]],
     ask:"Questions? DM us on Instagram", dm:"Send a DM",
     footPickup:"Buena Park pickup", footPay:"Payment", footPayV:"Venmo @novo_market, Zelle 949-330-9090",
     sold:"Sold out", askPrice:"Ask for price", askPriceBtn:"Ask for the price on Instagram", noPhoto:"Photo coming",
@@ -179,7 +187,7 @@ const T = {
     noteCut:(name, q) => `${name}: only ${q} left in stock, so the quantity was lowered`,
     remember:"Remember my details on this device",
     rememberD:"Your name, phone, email and address are saved only on this phone or computer. Gate code and payment details are never saved. Unchecking erases them right away.",
-    prevImg:"Previous photo", nextImg:"Next photo",
+    relatedTitle:"You may also like", prevImg:"Previous photo", nextImg:"Next photo", viewBig:"(view larger)", closeImg:"Close", zoomInImg:"Zoom in", zoomOutImg:"Zoom out",
     ea:" ea", added:"Added to cart",
     empty:"Your cart is empty", shopNow:"Browse products", tierOn:"bulk price",
     dec:"Decrease", inc:"Increase", del:"Remove",
@@ -191,7 +199,7 @@ const T = {
     info:"Order details", howGet:"How to get it",
     dShip:"Shipping (nationwide)", dShipD:`Rate by ZIP, free over $${FREE_SHIP}`,
     dBP:"Buena Park pickup", dBPD:"Pick up at Tint Crew",
-    bpAddr:"6905 Oslo Circle, Ste I, Buena Park, CA 90621", bpHours:"Mon–Fri 9AM–5PM, Sat 8AM–4PM",
+    bpAddr:"6905 Oslo Circle, Ste I, Buena Park, CA 90621", bpHours:"Mon–Fri 9AM–5PM, Sat 8AM–4PM", pickPay:"Pickup orders are paid ahead by Venmo or Zelle too · we don't take cash", stepsLbl:"Order steps", steps:["Cart", "Your details", "Payment"], stepOf:(n, m, name) => `Step ${n} of ${m}: ${name}`,
     who:"Recipient", englishOnly:"This prints on the shipping label, so type in English.",
     name:"Full name", phone:"Phone number", addr:"Street address", gateCode:"Gate code (if any)", city:"City", state:"State", zipShort:"ZIP",
     addrWarn:"Please enter your address accurately. We are not responsible for deliveries to a wrong address.",
@@ -237,7 +245,7 @@ const T = {
     bulkHead:"묶음으로 사면 더 싸요.", bulkSub:"여러 개 담으면 개당 가격이 내려가요.", bulkLine:(q, pr) => `${q}개부터 개당 ${pr}`,
     brandsHead:"브랜드관.", brandsSub:n => `한국에서 온 ${n}개 브랜드.`, brandN:n => `상품 ${n}개`,
     howTitle:"처음 오셨나요? 주문은 이렇게 해요",
-    how:[["장바구니에 담기", "상품을 담고 받는 방법을 골라요."], ["Venmo·Zelle로 송금", "주문 번호를 메모에 적어 보내요."], ["확인 후 준비", "송금이 확인되면 준비를 시작해요. 그 전까지는 취소할 수 있어요."], ["받기", "부에나파크 매장에서 픽업하거나 택배로 받아요."]],
+    how:[["장바구니에 담기", "상품을 담고 받는 방법을 골라요."], ["Venmo·Zelle로 송금", "주문 번호를 메모에 적어 보내요. 픽업도 미리 송금해요 · 현금은 받지 않아요."], ["확인 후 준비", "송금이 확인되면 준비를 시작해요. 그 전까지는 취소할 수 있어요."], ["받기", "부에나파크 매장에서 픽업하거나 택배로 받아요."]],
     ask:"궁금한 점은 인스타그램 DM으로", dm:"DM 보내기",
     footPickup:"부에나파크 픽업", footPay:"결제", footPayV:"Venmo @novo_market, Zelle 949-330-9090",
     sold:"품절", askPrice:"가격 문의", askPriceBtn:"인스타그램으로 가격 묻기", noPhoto:"사진 준비 중",
@@ -300,7 +308,7 @@ const T = {
     noteCut:(name, q) => `${name}${eunNeun(name)} 재고가 ${q}개만 남아 수량을 줄였어요`,
     remember:"이 기기에 내 정보 기억하기",
     rememberD:"이름, 전화번호, 이메일, 주소는 이 휴대폰이나 컴퓨터에만 저장돼요. 게이트 코드와 결제 정보는 저장하지 않고, 체크를 풀면 바로 지워요.",
-    prevImg:"이전 사진", nextImg:"다음 사진",
+    relatedTitle:"함께 보면 좋은 상품", prevImg:"이전 사진", nextImg:"다음 사진", viewBig:"(크게 보기)", closeImg:"닫기", zoomInImg:"확대", zoomOutImg:"축소",
     ea:"개", added:"장바구니에 담았어요",
     empty:"장바구니가 비어 있어요", shopNow:"상품 보러 가기", tierOn:"묶음 가격",
     dec:"수량 줄이기", inc:"수량 늘리기", del:"삭제",
@@ -312,7 +320,7 @@ const T = {
     info:"주문 정보", howGet:"받는 방법",
     dShip:"택배 (미국 전역)", dShipD:`우편번호로 계산, $${FREE_SHIP} 넘으면 무료`,
     dBP:"부에나파크 픽업", dBPD:"Tint Crew에서 받기",
-    bpAddr:"6905 Oslo Circle, Ste I, Buena Park, CA 90621", bpHours:"월–금 9AM–5PM, 토 8AM–4PM",
+    bpAddr:"6905 Oslo Circle, Ste I, Buena Park, CA 90621", bpHours:"월–금 9AM–5PM, 토 8AM–4PM", pickPay:"픽업도 Venmo·Zelle로 미리 결제해요 · 현금은 받지 않아요", stepsLbl:"주문 단계", steps:["장바구니", "주문 정보", "송금"], stepOf:(n, m, name) => `${m}단계 중 ${n}단계: ${name}`,
     who:"받는 분", englishOnly:"배송 라벨에 인쇄되니 영어로 적어 주세요.",
     name:"이름", phone:"전화번호", addr:"주소", gateCode:"게이트 코드 (있으면)", city:"도시", state:"주", zipShort:"ZIP",
     addrWarn:"주소를 정확히 적어 주세요. 잘못 적은 주소로 간 배송은 책임지지 않아요.",
@@ -391,8 +399,8 @@ const meter = (pct, label, max = 100, now) => {
 const thumb = (p, size = 52, radius = 12, dim, bg = C.fill) => {
   const m = picOf(p);
   return (
-    <span style={{ width: size, height: size, borderRadius: radius, background: bg, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-      {m ? <img src={m.url} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", opacity: dim ? 0.5 : 1, filter: dim ? "grayscale(1)" : "none" }} />
+    <span style={{ position: "relative", width: size, height: size, borderRadius: radius, background: bg, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      {m ? <FramedImg m={m} loading="lazy" dim={dim} />
         : p && p.image ? <span aria-hidden="true" style={{ fontSize: Math.round(size * 0.45), opacity: dim ? 0.5 : 1 }}>{p.image}</span>
         : <span aria-hidden="true" style={{ padding: 4, textAlign: "center", fontFamily: FD, fontSize: Math.max(10, Math.round(size * 0.17)), fontWeight: 800, lineHeight: 1.25, color: C.mid, opacity: dim ? 0.5 : 1, wordBreak: "keep-all" }}>{brandShort(p && p.brand)}</span>}
     </span>
@@ -418,7 +426,7 @@ function useWidth() {
 }
 
 /* ─── LazyImg: loads when near the screen, fades in ─── */
-function LazyImg({ src, alt, style, fit = "cover", dim }) {
+function LazyImg({ m, alt, style, dim }) {
   const [ok, setOk] = useState(false); const [vis, setVis] = useState(false); const ref = useRef(null);
   useEffect(() => {
     if (!ref.current) return;
@@ -427,15 +435,45 @@ function LazyImg({ src, alt, style, fit = "cover", dim }) {
     o.observe(ref.current);
     return () => o.disconnect();
   }, []);
-  return <span ref={ref} style={{ display: "block", overflow: "hidden", background: C.fill, ...style }}>
-    {vis && <img src={src} alt={alt || ""} onLoad={() => setOk(true)} style={{ width: "100%", height: "100%", objectFit: fit, opacity: ok ? (dim ? 0.5 : 1) : 0, filter: dim ? "grayscale(1)" : "none", transition: "opacity .35s ease" }} />}
+  return <span ref={ref} style={{ display: "block", position: "relative", overflow: "hidden", background: C.fill, ...style }}>
+    {vis && <FramedImg m={m} alt={alt} onLoad={() => setOk(true)} dim={dim} hidden={!ok} />}
   </span>;
 }
 
-/* ─── Gallery: square, photos and videos, swipe, thumbnails ─── */
+/* ─── Lightbox: a photo full screen. Esc or the close button closes, arrows or swipe change photo, a double tap or the button zooms ─── */
+function Lightbox({ photos, start, name, onClose, t }) {
+  const [i, setI] = useState(start); const [big, setBig] = useState(false); const [ts, setTs] = useState(null); const last = useRef(0); const closeRef = useRef(null);
+  const n = photos.length;
+  const go = d => { setI(x => (x + d + n) % n); setBig(false); };
+  useEffect(() => {
+    const prevFocus = document.activeElement; const prevOv = document.body.style.overflow; document.body.style.overflow = "hidden";
+    if (closeRef.current) closeRef.current.focus();
+    const k = e => { if (e.key === "Escape") onClose(); else if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); };
+    window.addEventListener("keydown", k);
+    return () => { window.removeEventListener("keydown", k); document.body.style.overflow = prevOv; if (prevFocus && prevFocus.focus) prevFocus.focus(); };
+  }, []);
+  const m = photos[i];
+  const tap = () => { const now = Date.now(); if (now - last.current < 320) { setBig(b => !b); last.current = 0; } else last.current = now; };
+  const ctl = { ...B, ...GLASS, position: "absolute", width: 44, height: 44, borderRadius: 22, display: "flex", alignItems: "center", justifyContent: "center", zIndex: 2 };
+  return <div role="dialog" aria-modal="true" aria-label={name} style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(10,10,12,.94)" }}
+    onTouchStart={e => !big && setTs(e.touches[0].clientX)} onTouchEnd={e => { if (ts === null) return; const d = ts - e.changedTouches[0].clientX; if (n > 1 && Math.abs(d) > 60) go(d > 0 ? 1 : -1); setTs(null); }}>
+    <div className="nv-scroll" style={{ position: "absolute", inset: 0, overflow: big ? "auto" : "hidden", display: big ? "block" : "flex", alignItems: "center", justifyContent: "center" }}>
+      <img src={m.url} alt={name} onClick={tap} draggable={false} style={big ? { width: "250%", maxWidth: "none", display: "block", margin: "0 auto", cursor: "zoom-out" } : { maxWidth: "100%", maxHeight: "100%", objectFit: "contain", cursor: "zoom-in" }} />
+    </div>
+    <button type="button" ref={closeRef} onClick={onClose} aria-label={t.closeImg} style={{ ...ctl, right: 14, top: "calc(14px + env(safe-area-inset-top))" }}><Ico size={20}>{I.x}</Ico></button>
+    <button type="button" onClick={() => setBig(b => !b)} aria-label={big ? t.zoomOutImg : t.zoomInImg} aria-pressed={big} style={{ ...ctl, right: 14, bottom: "calc(14px + env(safe-area-inset-bottom))" }}><Ico size={20}>{big ? I.minus : I.plus}</Ico></button>
+    {n > 1 && <>
+      <button type="button" onClick={() => go(-1)} aria-label={t.prevImg} style={{ ...ctl, left: 14, top: "calc(50% - 22px)" }}><Ico size={20}>{I.back}</Ico></button>
+      <button type="button" onClick={() => go(1)} aria-label={t.nextImg} style={{ ...ctl, right: 14, top: "calc(50% - 22px)" }}><Ico size={20}>{I.next}</Ico></button>
+      <span style={{ ...GLASS, ...NUM, position: "absolute", left: 14, bottom: "calc(14px + env(safe-area-inset-bottom))", borderRadius: 999, padding: "8px 12px", fontSize: 13 }}>{i + 1} / {n}</span>
+    </>}
+  </div>;
+}
+
+/* ─── Gallery: square, photos and videos, swipe, thumbnails. The whole photo is shown; the margin is a blurred copy of it ─── */
 function Gallery({ media, name, fallback, dim, t }) {
   const list = (media || []).filter(m => m && m.url);
-  const [idx, setIdx] = useState(0); const [ts, setTs] = useState(null); const [playing, setPlaying] = useState(false);
+  const [idx, setIdx] = useState(0); const [ts, setTs] = useState(null); const [playing, setPlaying] = useState(false); const [big, setBig] = useState(false);
   const vRef = useRef(null);
   if (!list.length) return <div style={{ aspectRatio: "1 / 1", borderRadius: 24, background: C.tints[0], display: "flex", alignItems: "center", justifyContent: "center" }}>{fallback}</div>;
   const i = Math.min(idx, list.length - 1); const cur = list[i]; const multi = list.length > 1;
@@ -448,16 +486,22 @@ function Gallery({ media, name, fallback, dim, t }) {
       {cur.type === "video" ? <>
         <video ref={vRef} src={cur.url} poster={cur.poster} controls={playing} playsInline preload="none" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
         {!playing && <button type="button" onClick={() => { if (vRef.current) vRef.current.play(); }} aria-label={t.playVideo} style={{ ...B, position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,.18)", color: C.ink }}><span style={{ ...GLASS, width: 64, height: 64, borderRadius: 32, display: "flex", alignItems: "center", justifyContent: "center" }}><Ico size={26}>{I.play}</Ico></span></button>}
-      </> : <img src={cur.url} alt={name} style={{ width: "100%", height: "100%", objectFit: "contain", opacity: dim ? 0.6 : 1 }} />}
+      </> : <>
+        <img src={cur.url} alt="" aria-hidden="true" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", transform: "scale(1.25)", filter: "blur(22px)", opacity: dim ? 0.45 : 0.85 }} />
+        <button type="button" onClick={() => setBig(true)} aria-label={`${name} ${t.viewBig}`} style={{ ...B, position: "absolute", inset: 0, cursor: "zoom-in" }}>
+          <img src={cur.url} alt={name} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", opacity: dim ? 0.6 : 1 }} />
+        </button>
+      </>}
       {multi && arrow("left", prev, I.back, t.prevImg)}
       {multi && arrow("right", next, I.next, t.nextImg)}
       {multi && <span style={{ ...GLASS, ...NUM, position: "absolute", right: 12, bottom: 12, borderRadius: 999, padding: "5px 10px", fontSize: 12 }}>{i + 1} / {list.length}</span>}
     </div>
     {multi && <div className="nv-scroll" style={{ display: "flex", gap: 8, marginTop: 10, overflowX: "auto", padding: 3 }}>
-      {list.map((m, n) => <button type="button" key={n} onClick={() => go(n)} aria-label={`${n + 1} / ${list.length}`} aria-pressed={i === n} style={{ ...B, width: 58, height: 58, borderRadius: 12, overflow: "hidden", flexShrink: 0, background: C.fill, boxShadow: i === n ? `0 0 0 2px ${C.pri}` : "none", opacity: i === n ? 1 : 0.75 }}>
-        {m.type === "video" ? <span style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: "#2C2C2E", color: C.wh }}><Ico size={18}>{I.play}</Ico></span> : <img src={m.url} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
+      {list.map((m, n) => <button type="button" key={n} onClick={() => go(n)} aria-label={`${n + 1} / ${list.length}`} aria-pressed={i === n} style={{ ...B, position: "relative", width: 58, height: 58, borderRadius: 12, overflow: "hidden", flexShrink: 0, background: C.fill, boxShadow: i === n ? `0 0 0 2px ${C.pri}` : "none", opacity: i === n ? 1 : 0.75 }}>
+        {m.type === "video" ? <span style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: "#2C2C2E", color: C.wh }}><Ico size={18}>{I.play}</Ico></span> : <FramedImg m={m} loading="lazy" />}
       </button>)}
     </div>}
+    {big && cur.type !== "video" && (() => { const photos = list.filter(m => m.type !== "video"); return <Lightbox photos={photos} start={Math.max(0, photos.indexOf(cur))} name={name} t={t} onClose={() => setBig(false)} />; })()}
   </div>;
 }
 
@@ -913,7 +957,7 @@ export default function NovoMarket() {
     const m = picOf(p);
     return (
       <span style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center", width: "100%", aspectRatio: "1 / 1", borderRadius: radius, overflow: "hidden", background: C.fill }}>
-        {m ? <LazyImg src={m.url} dim={dim} style={{ position: "absolute", inset: 0 }} />
+        {m ? <LazyImg m={m} dim={dim} style={{ position: "absolute", inset: 0 }} />
           : <span aria-hidden="true" style={{ textAlign: "center", color: C.mid, opacity: dim ? 0.5 : 1, padding: 8 }}>
               {p.image ? <span style={{ display: "block", fontSize: 44 }}>{p.image}</span> : <span style={{ display: "block", fontFamily: FD, fontSize: 15, fontWeight: 800, wordBreak: "keep-all" }}>{brandShort(p.brand)}</span>}
               <span style={{ display: "block", fontSize: 11.5, marginTop: 5 }}>{t.noPhoto}</span>
@@ -922,7 +966,7 @@ export default function NovoMarket() {
     );
   };
 
-  /* Product card: safe-food tags on the photo; brand, name, price and bulk price below */
+  /* Product card: sale and sold-out badges on the photo; safe-food tags; brand, name, price and bulk price below */
   const prodCard = p => {
     const so = soldOf(p);
     const n = productQty(p.id, cart);
@@ -940,7 +984,7 @@ export default function NovoMarket() {
         <div style={{ position: "relative" }}>
           <button type="button" onClick={() => openDetail(p)} aria-label={pName(p)} style={{ ...B, display: "block", width: "100%" }}>{photo(p, { dim: so, radius: wide ? 22 : 18 })}</button>
           {so ? <span style={{ position: "absolute", left: 8, top: 8, fontSize: 11.5, fontWeight: 700, color: C.wh, background: "rgba(29,29,31,.72)", borderRadius: 999, padding: "5px 9px" }}>{t.sold}</span>
-            : badges.length > 0 && <span style={{ position: "absolute", left: 8, top: 8, right: 8, display: "flex", gap: 4, flexWrap: "wrap", pointerEvents: "none" }}>{badges.map(g => tagChip(g, true))}</span>}
+            : pct > 0 && <span style={{ ...NUM, position: "absolute", left: 8, top: 8, fontSize: 11.5, color: C.wh, background: C.sale, borderRadius: 999, padding: "5px 9px 4px", pointerEvents: "none" }}>-{pct}%</span>}
           {!so && (
             <button type="button" onClick={quick} aria-label={`${pName(p)} ${t.add}`}
               style={{ ...B, ...(n ? { background: C.pri } : GLASS), position: "absolute", right: 8, bottom: 8, width: 38, height: 38, borderRadius: 19, color: n ? C.wh : C.ink, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: n ? "none" : "0 1px 3px rgba(0,0,0,.08)" }}>
@@ -950,6 +994,7 @@ export default function NovoMarket() {
         </div>
         <button type="button" onClick={() => openDetail(p)} style={{ ...B, display: "block", width: "100%", fontWeight: 400, marginTop: 10, opacity: so ? 0.55 : 1 }}>
           {p.brand && <span style={{ display: "block", fontSize: 12.5, color: C.mid }}>{p.brand}</span>}
+          {badges.length > 0 && <span style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>{badges.map(g => tagChip(g, false))}</span>}
           <span style={{ ...CLAMP2, fontSize: wide ? 15 : 14.5, fontWeight: 500, lineHeight: 1.42, marginTop: 2, color: C.ink }}>{pName(p)}</span>
           <span style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "0 6px", marginTop: 6 }}>
             <span style={{ ...NUM, fontSize: 16.5, color: pct ? C.sale : C.ink }}>{price ? fmt(price) : t.askPrice}</span>
@@ -1092,7 +1137,7 @@ export default function NovoMarket() {
               </div>
               {s.img && (
                 <span style={{ position: "absolute", right: heroG, bottom: heroG, width: imgW, height: imgW, borderRadius: heroR - heroG, overflow: "hidden", background: C.wh }}>
-                  <img src={picOf(s.img).url} alt="" aria-hidden="true" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                  <FramedImg m={picOf(s.img)} aria-hidden="true" />
                   {s.tag && <span style={{ position: "absolute", left: 10, bottom: 10, right: 10, textAlign: "center", fontSize: wide ? 14 : 11.5, fontWeight: 700, color: C.sale, ...GLASS, borderRadius: 999, padding: wide ? "9px 10px" : "6px 8px" }}>{s.tag}</span>}
                 </span>
               )}
@@ -1140,7 +1185,7 @@ export default function NovoMarket() {
                 <span style={{ display: "block", ...TIGHT, fontSize: wide ? 21 : 17.5, color: C.ink }}>{c.label}</span>
                 <span style={{ display: "block", fontSize: 12.5, color: C.mid, marginTop: 4 }}>{c.sub}</span>
                 {c.img && <span style={{ position: "absolute", right: catG, bottom: catG, width: wide ? 88 : 58, height: wide ? 88 : 58, borderRadius: catR - catG, overflow: "hidden", background: C.wh }}>
-                  <img src={picOf(c.img).url} alt="" aria-hidden="true" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                  <FramedImg m={picOf(c.img)} aria-hidden="true" />
                 </span>}
               </button>
             ))}
@@ -1304,6 +1349,7 @@ export default function NovoMarket() {
     const priced = priceOf(p) > 0;
     const so = soldOf(p);
     const tags = (p.tags || []).map(g => g.label).filter(Boolean);
+    const related = relatedFor(p, activeProducts);
     const long = (dc || "").length > 180 || (dc || "").split("\n").length > 6;
     const askBtn = <a href={`https://instagram.com/${INSTA}`} target="_blank" rel="noreferrer" style={{ ...BTN, display: "block", textDecoration: "none" }}>{t.askPriceBtn}</a>;
 
@@ -1487,6 +1533,14 @@ export default function NovoMarket() {
             )}
           </div>
         </div>
+        {related.length > 0 && (
+          <section style={{ marginTop: wide ? 72 : 44 }}>
+            <h2 style={{ ...H2, fontSize: wide ? 24 : 18, marginBottom: wide ? 22 : 14 }}>{t.relatedTitle}</h2>
+            <div className="nv-scroll" style={{ display: "flex", gap: wide ? 20 : 12, overflowX: "auto", alignItems: "flex-start", ...bleed }}>
+              {related.map(r => <div key={r.id} style={{ flex: wide ? "0 0 210px" : "0 0 148px", minWidth: 0 }}>{prodCard(r)}</div>)}
+            </div>
+          </section>
+        )}
         {!wide && (
           <div style={{ position: "sticky", bottom: 0, zIndex: 20, margin: `24px -${pad}px 0`, ...GLASS, borderTop: "1px solid rgba(0,0,0,.07)", padding: `12px ${pad}px calc(12px + env(safe-area-inset-bottom))` }}>{bar}</div>
         )}
@@ -1521,9 +1575,29 @@ export default function NovoMarket() {
       </div>
     );
   };
+  // Progress toward free shipping (home delivery only); the cart and the details screen share it
+  const freeBar = deliveryMethod === "delivery" && cart.length > 0 && (
+    <div style={{ background: C.priL, borderRadius: 16, padding: "14px 16px", marginBottom: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 700, color: C.priD, marginBottom: 10 }}><Ico size={18} sw={1.8}>{I.box}</Ico>{toFree <= 0 ? t.shipC : t.shipA(fmt0(toFree))}</div>
+      {meter((afterDisc / FREE_SHIP) * 100, t.ship0)}
+    </div>
+  );
+  // Where the customer is: cart, details, payment
+  const stepBar = n => (
+    <ol aria-label={t.stepsLbl} style={{ listStyle: "none", margin: wide ? "0 0 22px" : "0 0 16px", padding: 0, display: "flex", alignItems: "center", gap: 6 }}>
+      {t.steps.map((name, i) => { const on = i + 1 === n; const done = i + 1 < n;
+        return <li key={i} aria-current={on ? "step" : undefined} aria-label={t.stepOf(i + 1, t.steps.length, name)} style={{ display: "flex", alignItems: "center", gap: 6, flex: i < t.steps.length - 1 ? "1 1 0" : "0 0 auto", minWidth: 0 }}>
+          <span style={{ ...NUM, width: 22, height: 22, borderRadius: 11, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, background: on || done ? C.pri : C.fill, color: on || done ? C.wh : C.mid }}>{done ? <Ico size={13} sw={2.4}>{I.check}</Ico> : i + 1}</span>
+          <span style={{ fontSize: 13, fontWeight: on ? 700 : 500, color: on ? C.ink : C.mid, whiteSpace: "nowrap" }}>{name}</span>
+          {i < t.steps.length - 1 && <span aria-hidden="true" style={{ flex: 1, height: 2, borderRadius: 1, minWidth: 6, background: done ? C.pri : C.line }} />}
+        </li>; })}
+    </ol>
+  );
+
   const renderCart = () => (
     <div style={wrap}>
       {topBar(t.cart, null, !wide && langPill)}
+      {cart.length > 0 && stepBar(1)}
       {renderCartNotes()}
       {cart.length === 0 ? (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", padding: "28px 0 40px", gap: 18 }}>
@@ -1534,12 +1608,7 @@ export default function NovoMarket() {
       ) : (
         <div style={{ display: wide ? "grid" : "block", gridTemplateColumns: "minmax(0, 1fr) 380px", gap: 48, alignItems: "start" }}>
           <div>
-            {deliveryMethod === "delivery" && (
-              <div style={{ background: C.priL, borderRadius: 16, padding: "14px 16px", marginBottom: 12 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 700, color: C.priD, marginBottom: 10 }}><Ico size={18} sw={1.8}>{I.box}</Ico>{toFree <= 0 ? t.shipC : t.shipA(fmt0(toFree))}</div>
-                {meter((afterDisc / FREE_SHIP) * 100, t.ship0)}
-              </div>
-            )}
+            {freeBar}
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               {cart.map(item => { const pr = prodOf(item); const bp2 = unitPriceAt(pr, item.variant, 1); const tp2 = unitOf(item); const isTiered = tp2 < bp2; const nm = pName(item); const lineTotal = Math.round(tp2 * item.qty * 100) / 100;
                 return <Fragment key={item.id}>
@@ -1628,8 +1697,10 @@ export default function NovoMarket() {
     return (
       <div style={wrap}>
         {topBar(t.info, () => { setStep(0); window.scrollTo(0, 0); }, !wide && langPill)}
+        {stepBar(2)}
         <div style={{ display: wide ? "grid" : "block", gridTemplateColumns: "minmax(0, 1fr) 380px", gap: 48, alignItems: "start" }}>
           <div>
+            {freeBar}
             <h2 style={{ ...H2, margin: "0 2px 10px" }}>{t.howGet}</h2>
             <div role="radiogroup" aria-label={t.howGet} style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 28 }}>
               {ways.map(([k, a, b, price, ic]) => { const on = deliveryMethod === k;
@@ -1641,7 +1712,7 @@ export default function NovoMarket() {
                       <span style={{ display: "block", fontSize: 15, fontWeight: 700 }}>{a}{price && <span style={{ color: C.priD, marginLeft: 8 }}>{price}</span>}</span>
                       <span style={{ display: "block", fontSize: 13, color: C.mid, marginTop: 3, lineHeight: 1.45 }}>{b}</span>
                       {on && k === "delivery" && <span style={{ display: "block", fontSize: 13, color: C.ink, marginTop: 8, lineHeight: 1.6 }}>{t.shipWhen}</span>}
-                      {on && k === "buena_park" && <span style={{ display: "block", fontSize: 13, color: C.ink, marginTop: 8, lineHeight: 1.6 }}>{t.bpAddr}<br />{t.bpHours}</span>}
+                      {on && k === "buena_park" && <span style={{ display: "block", fontSize: 13, color: C.ink, marginTop: 8, lineHeight: 1.6 }}>{t.bpAddr}<br />{t.bpHours}<br /><strong style={{ fontWeight: 700, color: C.priD }}>{t.pickPay}</strong></span>}
                     </span>
                     <span style={{ width: 24, height: 24, borderRadius: 12, boxSizing: "border-box", boxShadow: on ? "none" : "inset 0 0 0 1.5px #C7C7CC", background: on ? C.pri : C.wh, color: C.wh, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{on && <Ico size={13} sw={3}>{I.check}</Ico>}</span>
                   </button>
@@ -1720,6 +1791,7 @@ export default function NovoMarket() {
     return (
       <div style={narrow}>
         {topBar(title, editing ? () => { setEditing(false); setEditErr(null); } : () => goPage("home"), !wide && langPill)}
+        {!editing && data && data.view.showPayInfo && stepBar(3)}
         {!editing && renderCartNotes(reorderNotes, () => setReorderNotes([]), t.reorderNone)}
         {orderNote && <div role="alert" style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600, marginBottom: 14 }}>{orderNote}</div>}
         {data ? (editing && data.view.canEdit
