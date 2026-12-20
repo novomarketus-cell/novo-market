@@ -455,7 +455,7 @@ function Lightbox({ photos, start, name, onClose, t }) {
   const m = photos[i];
   const tap = () => { const now = Date.now(); if (now - last.current < 320) { setBig(b => !b); last.current = 0; } else last.current = now; };
   const ctl = { ...B, ...GLASS, position: "absolute", width: 44, height: 44, borderRadius: 22, display: "flex", alignItems: "center", justifyContent: "center", zIndex: 2 };
-  return <div role="dialog" aria-modal="true" aria-label={name} style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(10,10,12,.94)" }}
+  return <div role="dialog" aria-modal="true" aria-label={name} style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(10,10,12,.97)" }}
     onTouchStart={e => !big && setTs(e.touches[0].clientX)} onTouchEnd={e => { if (ts === null) return; const d = ts - e.changedTouches[0].clientX; if (n > 1 && Math.abs(d) > 60) go(d > 0 ? 1 : -1); setTs(null); }}>
     <div className="nv-scroll" style={{ position: "absolute", inset: 0, overflow: big ? "auto" : "hidden", display: big ? "block" : "flex", alignItems: "center", justifyContent: "center" }}>
       <img src={m.url} alt={name} onClick={tap} draggable={false} style={big ? { width: "250%", maxWidth: "none", display: "block", margin: "0 auto", cursor: "zoom-out" } : { maxWidth: "100%", maxHeight: "100%", objectFit: "contain", cursor: "zoom-in" }} />
@@ -1584,7 +1584,7 @@ export default function NovoMarket() {
   );
   // Where the customer is: cart, details, payment
   const stepBar = n => (
-    <ol aria-label={t.stepsLbl} style={{ listStyle: "none", margin: wide ? "0 0 22px" : "0 0 16px", padding: 0, display: "flex", alignItems: "center", gap: 6 }}>
+    <ol aria-label={t.stepsLbl} style={{ listStyle: "none", margin: wide ? "0 0 22px" : "0 0 16px", padding: 0, display: "flex", alignItems: "center", gap: 6, maxWidth: 520 }}>
       {t.steps.map((name, i) => { const on = i + 1 === n; const done = i + 1 < n;
         return <li key={i} aria-current={on ? "step" : undefined} aria-label={t.stepOf(i + 1, t.steps.length, name)} style={{ display: "flex", alignItems: "center", gap: 6, flex: i < t.steps.length - 1 ? "1 1 0" : "0 0 auto", minWidth: 0 }}>
           <span style={{ ...NUM, width: 22, height: 22, borderRadius: 11, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, background: on || done ? C.pri : C.fill, color: on || done ? C.wh : C.mid }}>{done ? <Ico size={13} sw={2.4}>{I.check}</Ico> : i + 1}</span>
