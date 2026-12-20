@@ -2,11 +2,12 @@
 // It decides nothing about money or stock: it shows what the server says and sends "I sent it" back through onPay.
 // The theme (colors, buttons, icons) is handed in as `ui` from novo-market-v2.jsx, so this file has no style constants of its own.
 import { useState } from "react";
+import { canReorder } from "./reorder.js";
 
 const VENMO = "@novo_market";
 const ZELLE = "949-330-9090";
 
-export default function OrderView({ view, t, lang, ui, link, saved, paying, payError, cancelledNow, onPay, onCopy, onSave, onEdit, onCancel }) {
+export default function OrderView({ view, t, lang, ui, link, saved, paying, payError, cancelledNow, onPay, onCopy, onSave, onEdit, onCancel, onReorder }) {
   const { C, BTN, BTN_OFF, PILL, INP, LBL, CARD, NOTE, NUM, H2, fmt, Ico, I, statusLabel, trackUrl } = ui;
   const [method, setMethod] = useState(null); // "venmo" | "zelle"
   const [sender, setSender] = useState("");
@@ -56,6 +57,8 @@ export default function OrderView({ view, t, lang, ui, link, saved, paying, payE
           {!cancelled && view.status !== "pending_payment" && <span style={{ fontSize: 12.5, color: C.mid, lineHeight: 1.5 }}>{t.cancelOnlyBefore}</span>}
         </div>
       )}
+
+      {onReorder && canReorder(view) && <button type="button" onClick={onReorder} style={{ ...BTN, width: "100%", marginTop: 14 }}>{t.reorderBtn}</button>}
 
       {pay && (
         <>

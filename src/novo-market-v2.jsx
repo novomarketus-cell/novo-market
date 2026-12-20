@@ -5,6 +5,7 @@ import { computeTotals } from "./totals";
 import { FREE_SHIP, shippingFor } from "./shipping";
 import { addMyOrder, listMyOrders, removeMyOrder, clearMyOrders, fetchMyOrders } from "./myOrders";
 import OrderView from "./order-view";
+import { planReorder } from "./reorder";
 import EditOrder from "./order-edit";
 import { editFailKind } from "./orderEdit";
 import { productInfo, ageBadge } from "./productInfo";
@@ -150,6 +151,7 @@ const T = {
     ovTitle:"Your order", ovLapsedTag:"Payment time over",
     ovDeadline:d => `Please send payment by ${d}. We'll hold your items until then.`, ovPackNote:"We start packing once your payment is confirmed", ovLapsed:"The payment time for this order has passed, so the items are no longer held. Please place a new order or message us on Instagram.",
     ovCancelled:"This order was cancelled. Please do not send payment.", ovPaidSub:"We'll start preparing once we confirm it.",
+    reorderBtn:"Add these again", reorderDone:n => `${n} ${n === 1 ? "item" : "items"} added to your cart`, reorderNone:"Nothing could be added to your cart",
     ovLinkTitle:"Your order link", ovLinkNote:"Keep this link. It's the only way to open this order again.", ovCopyLink:"Copy link", ovTextMe:"Text it to me",
     ovSmsBody:c => `NOVO MARKET order ${c}:`, ovSaved:"Saved on this device", ovNotSaved:"Not saved on this device", ovSave:"Save on this device",
     ovLoading:"Loading your order…", ovLoadFail:"Couldn't load your order", ovLoadFailSub:"Check your connection and try again.", ovRetry:"Try again",
@@ -270,6 +272,7 @@ const T = {
     ovTitle:"내 주문", ovLapsedTag:"입금 기한 지남",
     ovDeadline:d => `${d}까지 송금해 주세요. 그때까지 상품을 잡아 둘게요.`, ovPackNote:"송금이 확인되면 포장을 시작해요", ovLapsed:"입금 기한이 지나서 상품 확보가 풀렸어요. 새로 주문하거나 인스타그램으로 문의해 주세요.",
     ovCancelled:"이 주문은 취소됐어요. 송금하지 마세요.", ovPaidSub:"확인하는 대로 준비를 시작해요.",
+    reorderBtn:"다시 담기", reorderDone:n => `${n}개 상품을 장바구니에 담았어요`, reorderNone:"장바구니에 담을 수 있는 상품이 없어요",
     ovLinkTitle:"내 주문 링크", ovLinkNote:"이 링크를 꼭 보관하세요. 이 주문을 다시 열 수 있는 유일한 방법이에요.", ovCopyLink:"링크 복사", ovTextMe:"문자로 나에게 보내기",
     ovSmsBody:c => `NOVO MARKET 주문 ${c}:`, ovSaved:"이 기기에 저장됐어요", ovNotSaved:"이 기기에는 저장되지 않았어요", ovSave:"이 기기에 저장",
     ovLoading:"주문을 불러오고 있어요…", ovLoadFail:"주문을 불러오지 못했어요", ovLoadFailSub:"연결을 확인하고 다시 시도해 주세요.", ovRetry:"다시 시도",
@@ -837,7 +840,7 @@ export default function NovoMarket() {
   /* ─── Navigation ─── */
   const goPage = pg => {
     setPage(pg);
-    resetAll();
+    resetAll(); setReorderNotes([]);
     if (pg !== "shop") setSearch(""); // a search term belongs to the product list, not to cart/orders/home
     listScroll.current = 0;
     window.scrollTo(0, 0);
@@ -1512,13 +1515,13 @@ export default function NovoMarket() {
 
   /* ─── Cart ─── */
   const noteLine = n => { const nm = n.product ? `${pName(n.product)}${n.variant ? ` (${n.variant})` : ""}` : ""; return n.kind === "optionGone" || n.kind === "noPrice" ? t.noteOpt(nm) : n.kind === "soldOut" ? t.noteSold(nm) : n.kind === "reduced" ? t.noteCut(nm, n.qty) : n.kind === "min" ? t.minBlock(pName(n.product), n.min) : null; };
-  const renderCartNotes = () => { // what changed when the cart came back from this device
-    const gone = cartNotes.filter(n => n.kind === "gone").length;
-    const rows = [...(gone ? [t.noteGone(gone)] : []), ...cartNotes.map(noteLine).filter(Boolean)];
+  const renderCartNotes = (notes = cartNotes, close = () => setCartNotes([]), head = null) => { // what changed when the cart came back from this device, or what "add again" could not add
+    const gone = notes.filter(n => n.kind === "gone").length;
+    const rows = [...(gone ? [t.noteGone(gone)] : []), ...notes.map(noteLine).filter(Boolean)];
     return !rows.length ? null : (
       <div role="status" style={{ ...NOTE, display: "flex", gap: 10, alignItems: "flex-start", margin: "0 0 14px" }}>
-        <div style={{ flex: 1, minWidth: 0 }}>{rows.map((r, i) => <div key={i} style={i ? { marginTop: 4 } : null}>{r}</div>)}</div>
-        <button type="button" onClick={() => setCartNotes([])} aria-label={t.close} style={{ ...B, color: C.noteInk, width: 44, height: 44, margin: "-12px -14px -12px 0", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Ico size={16} sw={2.2}>{I.x}</Ico></button>
+        <div style={{ flex: 1, minWidth: 0 }}>{head && <div style={{ fontWeight: 700, marginBottom: 4 }}>{head}</div>}{rows.map((r, i) => <div key={i} style={i ? { marginTop: 4 } : null}>{r}</div>)}</div>
+        <button type="button" onClick={close} aria-label={t.close} style={{ ...B, color: C.noteInk, width: 44, height: 44, margin: "-12px -14px -12px 0", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Ico size={16} sw={2.2}>{I.x}</Ico></button>
       </div>
     );
   };
@@ -1697,6 +1700,13 @@ export default function NovoMarket() {
     );
   };
 
+  // "Add these again" on an order page: the order's items go into the current cart (rules in src/reorder.js)
+  const [reorderNotes, setReorderNotes] = useState([]);
+  const handleReorder = view => {
+    const r = planReorder(view.items, products, cart, cartLineOf);
+    if (!r.added) { setReorderNotes(r.notices); return; }
+    setCart(r.cart); setReorderNotes([]); setCartNotes(r.notices); goPage("cart"); setToast(t.reorderDone(r.added));
+  };
   /* ─── Order page: /o/<token>. Draws what the server says about the order (src/order-view.jsx) ─── */
   const renderOrder = () => {
     const tok = orderTok;
@@ -1714,10 +1724,11 @@ export default function NovoMarket() {
     return (
       <div style={narrow}>
         {topBar(title, editing ? () => { setEditing(false); setEditErr(null); } : () => goPage("home"), !wide && langPill)}
+        {!editing && renderCartNotes(reorderNotes, () => setReorderNotes([]), t.reorderNone)}
         {orderNote && <div role="alert" style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600, marginBottom: 14 }}>{orderNote}</div>}
         {data ? (editing && data.view.canEdit
           ? <EditOrder key={tok} view={data.view} products={products} catalog={activeProducts.filter(p => !soldOf(p))} t={t} lang={lang} ui={ui} saving={editSaving} error={editErr} onSave={saveEdit} onCancelOrder={askCancel} />
-          : <OrderView view={data.view} t={t} lang={lang} link={link} saved={mine.includes(tok)} onSave={() => setMine(addMyOrder(STORE, tok))} paying={isPaying} payError={payError} cancelledNow={cancelledNow === tok} onPay={handlePaid} onCopy={copy}
+          : <OrderView view={data.view} t={t} lang={lang} link={link} saved={mine.includes(tok)} onSave={() => setMine(addMyOrder(STORE, tok))} paying={isPaying} payError={payError} cancelledNow={cancelledNow === tok} onPay={handlePaid} onCopy={copy} onReorder={() => handleReorder(data.view)}
             onEdit={() => { setOrderNote(null); setEditErr(null); setEditing(true); window.scrollTo(0, 0); }} onCancel={askCancel} ui={ui} />)
           : orderLoad === "notfound" ? msg(t.ovNotFound, t.ovNotFoundSub, <button type="button" style={BTN} onClick={() => goPage("home")}>{t.goHome}</button>)
           : orderLoad === "failed" ? msg(t.ovLoadFail, t.ovLoadFailSub, <button type="button" style={BTN} onClick={() => loadOrder(tok)}>{t.ovRetry}</button>)
