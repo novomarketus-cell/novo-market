@@ -10,6 +10,8 @@ import {
 } from "./firebase";
 import { adminGate, loginErrorMessage } from "./adminGate";
 import { adminApi, setAdminTokenSource } from "./api";
+import FramedImg from "./FramedImg";
+import { frameOf, frameFields, dragFrame, isDefaultFrame, resetFrame } from "./photoFrame";
 import { csvCell, csvRow } from "./csv";
 import { ALLERGENS, toProductInfoFields, fromProductDoc } from "./productInfo";
 import { stockDeltas } from "./stockDeltas";
@@ -54,10 +56,66 @@ const TABS = [
   {k:"promos",i:"🎟️",l:"프로모션"},
 ];
 
+// Photo frame editor: a square like the customer cards; drag inside it to move the photo, slide to zoom, pick fill / whole photo
+function PhotoFrameEditor({ m, onChange }) {
+  const box = useRef(null); const drag = useRef(null);
+  const f = frameOf(m);
+  const set = patch => onChange({ ...f, ...patch });
+  const down = e => { drag.current = { x: e.clientX, y: e.clientY }; try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {} };
+  const move = e => { const d = drag.current; if (!d) return; const size = box.current ? box.current.getBoundingClientRect().width : 240; onChange(dragFrame(m, e.clientX - d.x, e.clientY - d.y, size)); drag.current = { x: e.clientX, y: e.clientY }; };
+  const up = () => { drag.current = null; };
+  const seg = (k, label) => <button type="button" onClick={() => set({ fit: k })} aria-pressed={f.fit === k} style={{ ...BTNS, flex: 1, background: f.fit === k ? C.primary : "#FFF", color: f.fit === k ? "#FFF" : C.text, border: `1px solid ${f.fit === k ? C.primary : C.border}` }}>{label}</button>;
+  return (
+    <div style={{ marginTop: 10, border: `1px solid ${C.border}`, borderRadius: 12, padding: 12, background: "#FAFAFA" }}>
+      <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>🖼️ 사진 보정 <span style={{ fontWeight: 400, color: C.tLight }}>· 고객 상품 카드에 보이는 모습 그대로예요</span></div>
+      <div ref={box} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} role="img" aria-label="사진 미리보기. 끌어서 위치를 옮기세요"
+        style={{ position: "relative", width: "100%", maxWidth: 260, aspectRatio: "1 / 1", margin: "0 auto", borderRadius: 18, overflow: "hidden", background: "#F5F5F7", cursor: "grab", touchAction: "none", userSelect: "none" }}>
+        <FramedImg m={m} draggable={false} />
+      </div>
+      <div style={{ fontSize: 11, color: C.tLight, textAlign: "center", margin: "6px 0 10px" }}>사진 위에서 끌어서 위치를 옮겨요</div>
+      <label style={{ ...LBL, display: "flex", justifyContent: "space-between" }}><span>확대</span><span>{f.zoom.toFixed(1)}배</span></label>
+      <input type="range" min="1" max="3" step="0.1" value={f.zoom} onChange={e => set({ zoom: Number(e.target.value) })} aria-label="확대 (1~3배)" style={{ width: "100%" }} />
+      <div style={{ display: "flex", gap: 6, marginTop: 10 }}>{seg("cover", "꽉 채우기")}{seg("contain", "전체 보이기")}</div>
+      <button type="button" disabled={isDefaultFrame(m)} onClick={() => onChange(resetFrame())} style={{ ...BTNS, width: "100%", marginTop: 8, background: "#FFF", color: C.text, border: `1px solid ${C.border}`, opacity: isDefaultFrame(m) ? 0.5 : 1 }}>처음으로</button>
+    </div>
+  );
+}
+
+// Related products: pick up to 8 other products, in the order they should show under this product
+function RelatedPicker({ ids, onChange, products, selfId }) {
+  const [q, setQ] = useState("");
+  const byId = id => products.find(x => x.id === id);
+  const name = p => p.nameKo || p.nameEn || p.id;
+  const shown = ids.filter(id => id !== selfId);
+  const cands = products.filter(p => p.id !== selfId && !shown.includes(p.id) && p.active !== false && (!q.trim() || `${p.nameKo||""} ${p.nameEn||""} ${p.brand||""}`.toLowerCase().includes(q.trim().toLowerCase()))).slice(0, 8);
+  const mv = (i, d) => { const a = [...shown]; const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; onChange(a); };
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <label style={{ ...LBL, marginBottom: 6 }}>🔗 함께 보면 좋은 상품 ({shown.length}/8)</label>
+      <div style={{ fontSize: 11, color: C.tLight, marginBottom: 6 }}>상품 상세 아래에 이 순서로 보여요. 비워 두면 같은 브랜드 상품이 자동으로 나와요.</div>
+      {shown.map((id, i) => { const p = byId(id); return (
+        <div key={id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 8px", border: `1px solid ${C.border}`, borderRadius: 8, marginBottom: 4, fontSize: 12, opacity: p && p.active !== false ? 1 : 0.6 }}>
+          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p ? name(p) : `(없는 상품) ${id}`}{p && p.active === false ? " · 판매중단" : ""}</span>
+          <button type="button" onClick={() => mv(i, -1)} disabled={i === 0} aria-label="위로" style={{ ...BTNS, padding: "2px 8px", background: "#FFF", color: C.text, border: `1px solid ${C.border}` }}>▲</button>
+          <button type="button" onClick={() => mv(i, 1)} disabled={i === shown.length - 1} aria-label="아래로" style={{ ...BTNS, padding: "2px 8px", background: "#FFF", color: C.text, border: `1px solid ${C.border}` }}>▼</button>
+          <button type="button" onClick={() => onChange(shown.filter(x => x !== id))} aria-label="빼기" style={{ ...BTNS, padding: "2px 8px", background: "#FFF", color: C.danger, border: `1px solid ${C.border}` }}>✕</button>
+        </div>); })}
+      {shown.length < 8 && <>
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="상품 이름·브랜드로 찾기" style={{ ...INP, padding: "7px 10px", fontSize: 12, marginTop: 4 }} />
+        <div style={{ maxHeight: 150, overflow: "auto", marginTop: 4 }}>
+          {cands.map(p => <button type="button" key={p.id} onClick={() => { onChange([...shown, p.id]); setQ(""); }} style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: "none", borderBottom: `1px solid ${C.border}`, padding: "7px 6px", fontSize: 12, cursor: "pointer" }}>＋ {name(p)}{p.brand ? <span style={{ color: C.tLight }}> · {p.brand}</span> : null}</button>)}
+          {cands.length === 0 && <div style={{ fontSize: 12, color: C.tLight, padding: 6 }}>찾는 상품이 없어요</div>}
+        </div>
+      </>}
+    </div>
+  );
+}
+
 // ProductFormModal — 100% self-contained, own state/styles/saving
 function ProductFormModal({ initialData, initialCategories, editPid, liveProducts, onDone, onClose }) {
   const [pf, setPf] = useState({...initialData, ...fromProductDoc(initialData), price: initialData.price || "", stock: initialData.stock || "", salePrice: initialData.salePrice || ""});
   const [pendingFiles, setPendingFiles] = useState([]);
+  const [selPic, setSelPic] = useState(null);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const initialSnap = useRef(null);
@@ -102,7 +160,7 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
       let updatedMedia = [...(pf.media||[])];
       let failedUploads = 0;
       for (const {index,file} of pendingFiles) { try { const url = await uploadProductMedia(productId,file,index); if(updatedMedia[index]) updatedMedia[index]={...updatedMedia[index],url,fileName:file.name}; } catch(err){failedUploads++;console.error("Upload failed:",err);} }
-      const cleanMedia = updatedMedia.filter(m=>m.url&&!m.url.startsWith("data:")).map(m=>({type:m.type||"image",url:m.url,alt:m.alt||"",...(m.poster?{poster:m.poster}:{})}));
+      const cleanMedia = updatedMedia.filter(m=>m.url&&!m.url.startsWith("data:")).map(m=>({type:m.type||"image",url:m.url,alt:m.alt||"",...(m.poster?{poster:m.poster}:{}),...((m.type||"image")==="image"&&!isDefaultFrame(m)?frameFields(m):{})}));
       const cleanVariants = (pf.variants||[]).filter(v=>v.label&&String(v.price??"").trim()!=="").map(v=>({label:v.label,price:Number(v.price),stock:Number(v.stock)||0}));
       // Stock numbers: an existing product's stock is changed only by the delta below (the server adds it to what is there now),
       // so the product write carries the CURRENT stock, not the number from when the form was opened. New products and new options keep what was typed.
@@ -114,7 +172,7 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
       const liveFlavor = label => (live.variants||[]).find(v=>v.label===label);
       const writeStock = sameShape && !hasV ? (Number(live.stock)||0) : typedStock;
       const writeVariants = cleanVariants.map(v=>sameShape&&liveFlavor(v.label)?{...v,stock:Number(liveFlavor(v.label).stock)||0}:v);
-      const data = { category:pf.category, brand:pf.brand||"", nameEn:pf.nameEn, nameKo:pf.nameKo, price:Number(pf.price)||0, stock:writeStock, image:pf.image||"📦", sale:pf.sale||false, salePrice:Number(pf.salePrice)||0, active:pf.active!==false, media:cleanMedia, tiered:(pf.tiered||[]).filter(t=>!(String(t.qty??"").trim()===""&&String(t.price??"").trim()==="")).map(t=>({qty:Number(t.qty),price:Number(t.price)})), mixMatch:!!pf.mixMatch, minQty:Number(pf.minQty)||0, descKo:pf.descKo||"", descEn:pf.descEn||"", ...toProductInfoFields(pf), tags:pf.tags||[], variants:writeVariants };
+      const data = { category:pf.category, brand:pf.brand||"", nameEn:pf.nameEn, nameKo:pf.nameKo, price:Number(pf.price)||0, stock:writeStock, image:pf.image||"📦", sale:pf.sale||false, salePrice:Number(pf.salePrice)||0, active:pf.active!==false, media:cleanMedia, tiered:(pf.tiered||[]).filter(t=>!(String(t.qty??"").trim()===""&&String(t.price??"").trim()==="")).map(t=>({qty:Number(t.qty),price:Number(t.price)})), mixMatch:!!pf.mixMatch, minQty:Number(pf.minQty)||0, descKo:pf.descKo||"", descEn:pf.descEn||"", ...toProductInfoFields(pf), tags:pf.tags||[], relatedIds:(pf.relatedIds||[]).filter(id=>id&&id!==productId).slice(0,8), variants:writeVariants };
       if (editPid) await updateProduct(editPid, data); else await addProduct({id:productId,...data});
       const stockFails = [];
       for (const d of deltas) { try { await adminApi("stock", d); } catch(err) { stockFails.push(`${d.variant||"재고"}: ${errKo(err)}`); } }
@@ -155,6 +213,7 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
           <div style={{marginBottom:10}}><label style={LBL}>보관 방법 (한국어)</label><input value={pf.storageKo||""} onChange={e=>setPf(p=>({...p,storageKo:e.target.value}))} type="text" placeholder="예: 냉동 보관, 해동 후 24시간 이내 섭취" style={INP}/></div>
           <div><label style={LBL}>Storage (EN)</label><input value={pf.storageEn||""} onChange={e=>setPf(p=>({...p,storageEn:e.target.value}))} type="text" placeholder="e.g. Keep frozen. Use within 24 hours after thawing" style={INP}/></div>
         </div>
+        <RelatedPicker ids={pf.relatedIds||[]} onChange={ids=>setPf(p=>({...p,relatedIds:ids}))} products={(liveProducts&&liveProducts.current)||[]} selfId={editPid||pf.id}/>
         <div style={{marginBottom:12}}>
           <label style={{...LBL,marginBottom:6}}>🏷️ 제품 태그</label>
           <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:8}}>{(pf.tags||[]).map((tag,i)=>(<span key={i} style={{display:"inline-flex",alignItems:"center",gap:6,background:tag.color||"#EAF5FA",color:tag.textColor||"#2980B9",padding:"5px 12px",borderRadius:20,fontSize:12,fontWeight:600}}><span>{tag.label}</span><button onClick={()=>setPf(p=>{const nt=[...(p.tags||[])];nt.splice(i,1);return{...p,tags:nt};})} style={{background:"none",border:"none",cursor:"pointer",color:"inherit",fontSize:13,padding:0,lineHeight:1,fontWeight:700}}>✕</button></span>))}</div>
@@ -180,7 +239,9 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
             <input id="novo-file-input" type="file" accept="image/*,video/*" multiple capture="environment" style={{display:"none"}} onChange={e=>{handleFileSelect(e.target.files);e.target.value="";}}/>
             <div style={{display:"flex",gap:6,marginTop:8}}><button onClick={()=>{const i=document.getElementById("novo-file-input");if(i){i.removeAttribute("capture");i.click();}}} style={{...BTNS,background:"#3498DB",flex:1}}>📁 갤러리</button><button onClick={()=>{const i=document.getElementById("novo-file-input");if(i){i.setAttribute("capture","environment");i.click();}}} style={{...BTNS,background:C.primary,flex:1}}>📸 카메라</button><button onClick={()=>setPf(p=>({...p,media:[...(p.media||[]),{type:"image",url:"",alt:""}]}))} style={{...BTNS,background:"#7F8C8D",flex:1}}>🔗 URL</button></div>
           </div>}
-          {(pf.media||[]).length>0&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(90px,1fr))",gap:8,marginTop:8}}>{(pf.media||[]).map((m,i)=>(<div key={i} style={{position:"relative",borderRadius:8,overflow:"hidden",border:`1px solid ${C.border}`,background:"#F0EDE8"}}>{m.type==="video"?<div style={{width:"100%",height:90,display:"flex",alignItems:"center",justifyContent:"center",background:"#1A1A1A"}}><span style={{fontSize:24,color:"#FFF"}}>🎬</span></div>:m.url?<img src={m.url} alt="" style={{width:"100%",height:90,objectFit:"contain",display:"block",background:"#F5F2ED"}} onError={e=>{e.target.style.display="none";}}/>:<div style={{width:"100%",height:90,display:"flex",alignItems:"center",justifyContent:"center"}}><input value={m.url} onChange={e=>setPf(p=>{const nm=[...(p.media||[])];nm[i]={...nm[i],url:e.target.value};return{...p,media:nm};})} placeholder="URL" style={{width:"80%",border:`1px solid ${C.border}`,borderRadius:4,padding:"4px 6px",fontSize:10,textAlign:"center"}}/></div>}<button onClick={()=>{setPf(p=>{const nm=[...(p.media||[])];nm.splice(i,1);return{...p,media:nm};});setPendingFiles(pf2=>pf2.filter(f=>f.index!==i).map(f=>f.index>i?{...f,index:f.index-1}:f));}} style={{position:"absolute",top:3,right:3,width:20,height:20,borderRadius:"50%",border:"none",background:"rgba(0,0,0,0.6)",color:"#FFF",fontSize:11,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}>✕</button>{i===0&&<div style={{position:"absolute",bottom:3,left:3,background:C.primary,color:"#FFF",fontSize:8,fontWeight:700,padding:"1px 5px",borderRadius:3}}>대표</div>}</div>))}</div>}
+          {(pf.media||[]).length>0&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(90px,1fr))",gap:8,marginTop:8}}>{(pf.media||[]).map((m,i)=>(<div key={i} style={{position:"relative",borderRadius:8,overflow:"hidden",border:`1px solid ${C.border}`,background:"#F0EDE8"}}>{m.type==="video"?<div style={{width:"100%",height:90,display:"flex",alignItems:"center",justifyContent:"center",background:"#1A1A1A"}}><span style={{fontSize:24,color:"#FFF"}}>🎬</span></div>:m.url?<button type="button" onClick={()=>setSelPic(selPic===i?null:i)} aria-label={`사진 ${i+1} 보정`} aria-pressed={selPic===i} style={{display:"block",width:"100%",padding:0,border:"none",background:"#F5F5F7",cursor:"pointer",position:"relative",aspectRatio:"1 / 1",overflow:"hidden",boxShadow:selPic===i?`inset 0 0 0 3px ${C.primary}`:"none"}}><FramedImg m={m} loading="lazy"/>{selPic===i&&<span style={{position:"absolute",inset:0,boxShadow:`inset 0 0 0 3px ${C.primary}`}}/>}</button>:<div style={{width:"100%",height:90,display:"flex",alignItems:"center",justifyContent:"center"}}><input value={m.url} onChange={e=>setPf(p=>{const nm=[...(p.media||[])];nm[i]={...nm[i],url:e.target.value};return{...p,media:nm};})} placeholder="URL" style={{width:"80%",border:`1px solid ${C.border}`,borderRadius:4,padding:"4px 6px",fontSize:10,textAlign:"center"}}/></div>}<button onClick={()=>{setPf(p=>{const nm=[...(p.media||[])];nm.splice(i,1);return{...p,media:nm};});setSelPic(null);setPendingFiles(pf2=>pf2.filter(f=>f.index!==i).map(f=>f.index>i?{...f,index:f.index-1}:f));}} style={{position:"absolute",top:3,right:3,width:20,height:20,borderRadius:"50%",border:"none",background:"rgba(0,0,0,0.6)",color:"#FFF",fontSize:11,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}>✕</button>{i===0&&<div style={{position:"absolute",bottom:3,left:3,background:C.primary,color:"#FFF",fontSize:8,fontWeight:700,padding:"1px 5px",borderRadius:3}}>대표</div>}</div>))}</div>}
+          {selPic!==null&&(pf.media||[])[selPic]&&(pf.media||[])[selPic].type!=="video"&&(pf.media||[])[selPic].url&&<PhotoFrameEditor m={pf.media[selPic]} onChange={fr=>setPf(p=>{const nm=[...(p.media||[])];nm[selPic]={...nm[selPic],...fr};return{...p,media:nm};})}/>}
+          {(pf.media||[]).length>0&&selPic===null&&<div style={{fontSize:11,color:C.tLight,marginTop:6}}>💡 사진을 누르면 카드에 보이는 위치·크기를 고칠 수 있어요</div>}
           {(pf.media||[]).length>0&&<div style={{fontSize:11,color:C.tLight,marginTop:6}}>📷 {(pf.media||[]).filter(m=>m.type==="image").length}개 이미지 · 🎬 {(pf.media||[]).filter(m=>m.type==="video").length}개 영상{pendingFiles.length>0&&<span style={{color:C.warn,marginLeft:8}}>⏳ {pendingFiles.length}개 대기중</span>}</div>}
         </div>
         <div style={{marginBottom:12}}><label style={LBL}>카테고리</label><select value={pf.category} onChange={e=>setPf(p=>({...p,category:e.target.value}))} style={INP}>{Object.entries(initialCategories).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div>
