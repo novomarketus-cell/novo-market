@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 
 const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
 const matches = (source, path) => new RegExp("^" + source + "$", "i").test(path);
-const rewriteTo = path => (config.rewrites || []).find(r => matches(r.source, path))?.destination ?? null;
+// Rewrites with a `has` condition (the link-preview bot rewrite, tests/sharePreview.test.js) do not apply to a plain visit.
+const rewriteTo = path => (config.rewrites || []).find(r => !r.has && matches(r.source, path))?.destination ?? null;
 
 test("page paths, including /p/<id> and unknown addresses, are rewritten to index.html", () => {
   for (const path of ["/", "/admin", "/p/p1", "/p/abc-123", "/o/" + "A".repeat(43), "/no/such/page", "/apiary", "/api"])

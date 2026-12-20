@@ -4,6 +4,11 @@
     "api/*.js": { "maxDuration": 15 }
   },
   "rewrites": [
+    {
+      "source": "/p/:id",
+      "has": [{ "type": "header", "key": "user-agent", "value": ".*([kK][aA][kK][aA][oO][tT][aA][lL][kK]-[sS][cC][rR][aA][pP]|[fF][aA][cC][eE][bB][oO][oO][kK][eE][xX][tT][eE][rR][nN][aA][lL][hH][iI][tT]|[fF][aA][cC][eE][bB][oO][tT]|[tT][wW][iI][tT][tT][eE][rR][bB][oO][tT]|[sS][lL][aA][cC][kK][bB][oO][tT]|[dD][iI][sS][cC][oO][rR][dD][bB][oO][tT]|[wW][hH][aA][tT][sS][aA][pP][pP]|[tT][eE][lL][eE][gG][rR][aA][mM][bB][oO][tT]|[lL][iI][nN][kK][eE][dD][iI][nN][bB][oO][tT]|[pP][iI][nN][tT][eE][rR][eE][sS][tT]).*" }],
+      "destination": "/api/share?id=:id"
+    },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [

@@ -1,11 +1,11 @@
 // Vercel runs the functions on a Node where a CommonJS package may not require() an ES module
 // (firebase-admin's token check once pulled in jwks-rsa 4 -> jose 6, which is ESM only, and /api died on load).
-// Import both endpoints in a child Node with that switched off, so such a dependency cannot come back unnoticed.
+// Import every endpoint in a child Node with that switched off, so such a dependency cannot come back unnoticed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
-for (const file of ["order", "admin"]) {
+for (const file of ["order", "admin", "share"]) {
   test(`api/${file}.js loads when require(esm) is off`, () => {
     const r = spawnSync(process.execPath, [
       "--no-experimental-require-module", "--input-type=module", "-e",
