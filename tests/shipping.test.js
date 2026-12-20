@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { FREE_SHIP, SHIP_DEFAULT, getShipCost, shippingFor } from "../src/shipping.js";
 
 // ZIPs at the edges of each 3-digit band, with the rate the customer page gives today.
@@ -24,19 +23,6 @@ test("getShipCost gives the customer page's rate at every band edge", () => {
   assert.equal(getShipCost(undefined), SHIP_DEFAULT);
   assert.equal(FREE_SHIP, 150);
   assert.equal(SHIP_DEFAULT, 13);
-});
-
-// While the customer page still has its own copy (removed in a later batch), run it and compare every prefix.
-test("the copy gives the same rate as the customer page's own getShipCost", t => {
-  const src = readFileSync(new URL("../src/novo-market-v2.jsx", import.meta.url), "utf8");
-  const start = src.indexOf("const getShipCost = (zip) => {");
-  if (start < 0) { t.skip("the customer page no longer has its own getShipCost"); return; }
-  const end = src.indexOf("\n};", start);
-  const body = src.slice(start + "const getShipCost = ".length, end + 2);
-  const original = new Function("SHIP_DEFAULT", `return (${body});`)(13);
-  const zips = TABLE.map(r => r[0]);
-  for (let n = 0; n < 1000; n++) zips.push(String(n).padStart(3, "0") + "12", String(n));
-  for (const z of zips) assert.equal(getShipCost(z), original(z), `zip ${JSON.stringify(z)}`);
 });
 
 test("shippingFor: pickup and irvine are free and known", () => {

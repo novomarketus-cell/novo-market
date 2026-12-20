@@ -170,7 +170,7 @@ const closedPaths = {
   "changes one flavor's stock only (whole array re-sent)": (db) =>
     updateDoc(doc(db, "products/p1"), { variants: V3.map((v, i) => (i === 0 ? { ...v, stock: 2 } : v)) }),
   "gives stock to a product that had none": (db) => updateDoc(doc(db, "products/p7"), { stock: 3 }),
-  "changes stock in a transaction (old deductStockTransaction)": (db) =>
+  "changes stock in a transaction": (db) =>
     runTransaction(db, async (tx) => {
       const ref = doc(db, "products/p1");
       const { variants } = (await tx.get(ref)).data();
