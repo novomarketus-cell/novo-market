@@ -1,9 +1,11 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import NovoMarket from "./novo-market-v2";
-import Admin from "./novo-admin-dashboard";
 import "./styles.css";
+
+// The admin screen is only needed at /admin, so customers do not download it
+const Admin = lazy(() => import("./novo-admin-dashboard"));
 
 /* Fallback screens live outside the customer page's language state, so they show Korean and English together.
    Colors and fonts match the customer page (C and FT in novo-market-v2.jsx); INSTA is the same handle the page links to. */
@@ -73,7 +75,7 @@ function App() {
             <Route path="/o/:token" element={null} />
             <Route path="/orders" element={null} />
           </Route>
-          <Route path="/admin" element={<Admin />} />
+          <Route path="/admin" element={<Suspense fallback={null}><Admin /></Suspense>} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </ErrorBoundary>
