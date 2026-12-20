@@ -6,6 +6,7 @@ import { FREE_SHIP, shippingFor } from "./shipping";
 import { addMyOrder, listMyOrders, removeMyOrder, clearMyOrders, fetchMyOrders } from "./myOrders";
 import OrderView from "./order-view";
 import { planReorder } from "./reorder";
+import { searchProducts } from "./search";
 import EditOrder from "./order-edit";
 import { editFailKind } from "./orderEdit";
 import { productInfo, ageBadge } from "./productInfo";
@@ -645,15 +646,10 @@ export default function NovoMarket() {
   }, [catList, activeProducts, lang]);
   const testOf = k => (filters.find(f => f.k === k) || filters[0]).test;
   const fTest = testOf(filter);
-  const filtered = useMemo(() => activeProducts.filter(p => {
-    if (!fTest(p)) return false;
-    if (brandFilter !== "all" && brandKey(p.brand) !== brandFilter) return false;
-    if (!search) return true;
-    const q = search.toLowerCase();
-    const fields = [p.nameKo, p.nameEn, p.brand, p.descKo, p.descEn, categories[p.category]?.nameKo || categories[p.category] || p.category].filter(Boolean);
-    if (p.tags) fields.push(...p.tags.map(t => t.label));
-    return fields.some(f => String(f).toLowerCase().includes(q));
-  }), [fTest, brandFilter, search, activeProducts, categories]);
+  const filtered = useMemo(() => {
+    const base = activeProducts.filter(p => fTest(p) && (brandFilter === "all" || brandKey(p.brand) === brandFilter));
+    return searchProducts(base, search, p => categories[p.category]?.nameKo || categories[p.category] || p.category || ""); // best match first (src/search.js)
+  }, [fTest, brandFilter, search, activeProducts, categories]);
 
   const handleInfoChange = (key, val) => {
     if (key === "phone") setInfo(p => ({ ...p, phone: formatPhone(val) }));
