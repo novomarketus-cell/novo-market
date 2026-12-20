@@ -50,3 +50,24 @@ export const failKind = e => {
   if (code === "bad_input") return e.detail && e.detail.field === "email" ? "bad_email" : "bad_input";
   return "generic";
 };
+
+// Which order-form fields are empty or wrong, for the red note under each field. Returns { field: errorKey }, empty when the form is fine.
+// The same rules as the "Place order" checks: a name, a 10-digit phone, an email, and for shipping a street, city, state and a 5-digit ZIP
+// (Irvine drop-off: street, city, state and gate code; pickup: no address).
+export const CHECKOUT_FIELD_ORDER = ["name", "phone", "email", "addr", "gateCode", "city", "state", "zip"];
+export const checkoutErrors = (info, method) => {
+  const e = {}; const s = k => String((info && info[k]) || "").trim();
+  if (!s("name")) e.name = "name";
+  if (s("phone").replace(/\D/g, "").length < 10) e.phone = "phone";
+  if (!isEmail(info && info.email)) e.email = "email";
+  if (method === "delivery" || method === "irvine") {
+    if (!s("addr")) e.addr = "addr";
+    if (!s("city")) e.city = "city";
+    if (!s("state")) e.state = "state";
+  }
+  if (method === "delivery" && s("zip").length < 5) e.zip = "zip";
+  if (method === "irvine" && !s("gateCode")) e.gateCode = "gateCode";
+  return e;
+};
+// The first wrong field in screen order, or null.
+export const firstErrorField = errs => CHECKOUT_FIELD_ORDER.find(k => errs && errs[k]) || null;

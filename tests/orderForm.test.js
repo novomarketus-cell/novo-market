@@ -63,3 +63,16 @@ test("failKind names what to tell the customer", () => {
   for (const c of ["server", "busy", "needs_review", "weird"]) assert.equal(failKind(e(c)), "generic");
   assert.equal(failKind(null), "generic");
 });
+
+import { checkoutErrors, firstErrorField } from "../src/orderForm.js";
+test("checkoutErrors: marks each empty or wrong field, by delivery method", () => {
+  const ok = { name: "JANE", phone: "(714) 555-0100", email: "a@b.co", addr: "1 MAIN", city: "LA", state: "CA", zip: "90001", gateCode: "" };
+  assert.deepEqual(checkoutErrors(ok, "delivery"), {});
+  assert.deepEqual(checkoutErrors({ name: "J", phone: "7145550100", email: "a@b.co" }, "buena_park"), {});
+  assert.deepEqual(checkoutErrors({ name: " ", phone: "123", email: "nope", addr: "", city: "", state: "", zip: "9" }, "delivery"),
+    { name: "name", phone: "phone", email: "email", addr: "addr", city: "city", state: "state", zip: "zip" });
+  assert.deepEqual(checkoutErrors({ ...ok, name: "", zip: "" }, "buena_park"), { name: "name" });
+  assert.deepEqual(checkoutErrors({ ...ok, zip: "" }, "irvine"), { gateCode: "gateCode" });
+  assert.equal(firstErrorField({ zip: "zip", phone: "phone" }), "phone");
+  assert.equal(firstErrorField({}), null);
+});
