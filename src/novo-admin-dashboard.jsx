@@ -11,6 +11,7 @@ import {
 import { adminGate, loginErrorMessage } from "./adminGate";
 import { adminApi, setAdminTokenSource } from "./api";
 import { csvCell, csvRow } from "./csv";
+import { ALLERGENS, toProductInfoFields, fromProductDoc } from "./productInfo";
 import { stockDeltas } from "./stockDeltas";
 import { errKo, skipReasonKo, toMs, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
 
@@ -55,7 +56,7 @@ const TABS = [
 
 // ProductFormModal — 100% self-contained, own state/styles/saving
 function ProductFormModal({ initialData, initialCategories, editPid, liveProducts, onDone, onClose }) {
-  const [pf, setPf] = useState({...initialData, price: initialData.price || "", stock: initialData.stock || "", salePrice: initialData.salePrice || ""});
+  const [pf, setPf] = useState({...initialData, ...fromProductDoc(initialData), price: initialData.price || "", stock: initialData.stock || "", salePrice: initialData.salePrice || ""});
   const [pendingFiles, setPendingFiles] = useState([]);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
@@ -113,7 +114,7 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
       const liveFlavor = label => (live.variants||[]).find(v=>v.label===label);
       const writeStock = sameShape && !hasV ? (Number(live.stock)||0) : typedStock;
       const writeVariants = cleanVariants.map(v=>sameShape&&liveFlavor(v.label)?{...v,stock:Number(liveFlavor(v.label).stock)||0}:v);
-      const data = { category:pf.category, brand:pf.brand||"", nameEn:pf.nameEn, nameKo:pf.nameKo, price:Number(pf.price)||0, stock:writeStock, image:pf.image||"📦", sale:pf.sale||false, salePrice:Number(pf.salePrice)||0, active:pf.active!==false, media:cleanMedia, tiered:(pf.tiered||[]).filter(t=>!(String(t.qty??"").trim()===""&&String(t.price??"").trim()==="")).map(t=>({qty:Number(t.qty),price:Number(t.price)})), mixMatch:!!pf.mixMatch, minQty:Number(pf.minQty)||0, descKo:pf.descKo||"", descEn:pf.descEn||"", tags:pf.tags||[], variants:writeVariants };
+      const data = { category:pf.category, brand:pf.brand||"", nameEn:pf.nameEn, nameKo:pf.nameKo, price:Number(pf.price)||0, stock:writeStock, image:pf.image||"📦", sale:pf.sale||false, salePrice:Number(pf.salePrice)||0, active:pf.active!==false, media:cleanMedia, tiered:(pf.tiered||[]).filter(t=>!(String(t.qty??"").trim()===""&&String(t.price??"").trim()==="")).map(t=>({qty:Number(t.qty),price:Number(t.price)})), mixMatch:!!pf.mixMatch, minQty:Number(pf.minQty)||0, descKo:pf.descKo||"", descEn:pf.descEn||"", ...toProductInfoFields(pf), tags:pf.tags||[], variants:writeVariants };
       if (editPid) await updateProduct(editPid, data); else await addProduct({id:productId,...data});
       const stockFails = [];
       for (const d of deltas) { try { await adminApi("stock", d); } catch(err) { stockFails.push(`${d.variant||"재고"}: ${errKo(err)}`); } }
@@ -137,6 +138,23 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
         <div style={{marginBottom:12}}><label style={LBL}>이모지 (대체용)</label><input value={pf.image} onChange={e=>setPf(p=>({...p,image:e.target.value}))} type="text" style={INP}/></div>
         <div style={{marginBottom:12}}><label style={LBL}>📝 제품 설명 (한국어)</label><textarea value={pf.descKo||""} onChange={e=>setPf(p=>({...p,descKo:e.target.value}))} placeholder="예: 4개월 이상 아기를 위한 유기농 쌀미음" rows={3} style={{...INP,resize:"vertical"}}/></div>
         <div style={{marginBottom:12}}><label style={LBL}>📝 Description (EN)</label><textarea value={pf.descEn||""} onChange={e=>setPf(p=>({...p,descEn:e.target.value}))} placeholder="e.g. Organic rice porridge for babies 4+ months" rows={3} style={{...INP,resize:"vertical"}}/></div>
+        <div style={{marginBottom:14,padding:12,border:`1px solid ${C.border}`,borderRadius:12,background:"#FAFAFA"}}>
+          <div style={{fontSize:13,fontWeight:700,marginBottom:2}}>🍼 상품 정보 (선택)</div>
+          <div style={{fontSize:11,color:C.tLight,marginBottom:10}}>비워 두면 고객 화면에 나오지 않습니다. 칸을 지우고 저장하면 저장된 값도 지워집니다.</div>
+          <div style={{marginBottom:10}}><label style={LBL}>월령 (몇 개월부터, 0~36)</label><div style={{display:"flex",alignItems:"center",gap:6}}><input value={pf.ageMonths??""} onChange={e=>setPf(p=>({...p,ageMonths:e.target.value}))} type="number" min="0" max="36" step="1" placeholder="예: 6" style={{...INP,width:100}}/><span style={{fontSize:12,color:C.tLight}}>개월부터</span></div></div>
+          <div style={{marginBottom:10}}><label style={LBL}>원재료 (한국어)</label><textarea value={pf.ingredientsKo||""} onChange={e=>setPf(p=>({...p,ingredientsKo:e.target.value}))} placeholder="예: 쌀(국산) 40%, 소고기(호주산) 10%, 양파" rows={2} style={{...INP,resize:"vertical"}}/></div>
+          <div style={{marginBottom:10}}><label style={LBL}>Ingredients (EN)</label><textarea value={pf.ingredientsEn||""} onChange={e=>setPf(p=>({...p,ingredientsEn:e.target.value}))} placeholder="비우면 한국어 원재료가 영어 화면에도 나옵니다" rows={2} style={{...INP,resize:"vertical"}}/></div>
+          <div style={{marginBottom:10}}>
+            <label style={{...LBL,marginBottom:6}}>⚠️ 알레르기 유발 성분</label>
+            <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:8}}>{ALLERGENS.map(a=>{const on=(pf.allergens||[]).includes(a.key);return(<label key={a.key} style={{display:"inline-flex",alignItems:"center",gap:4,fontSize:12,cursor:"pointer",padding:"4px 10px",borderRadius:16,border:`1px solid ${on?C.danger:C.border}`,background:on?C.dLight:"#FFF",color:on?C.danger:C.text,fontWeight:on?700:500}}><input type="checkbox" checked={on} onChange={e=>setPf(p=>{const cur=p.allergens||[];return{...p,allergens:e.target.checked?[...cur,a.key]:cur.filter(k=>k!==a.key),allergenNone:false};})}/>{a.ko}</label>);})}</div>
+            <label style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:12,cursor:"pointer",fontWeight:600}}><input type="checkbox" checked={!!pf.allergenNone} onChange={e=>setPf(p=>({...p,allergenNone:e.target.checked,allergens:e.target.checked?[]:(p.allergens||[])}))}/>알레르기 유발 성분 없음 (직접 확인했을 때만 체크)</label>
+            <div style={{fontSize:11,color:C.tLight,marginTop:4}}>아무것도 체크하지 않으면 "입력 안 함"이라 고객 화면에 알레르기 줄이 나오지 않습니다.</div>
+          </div>
+          <div style={{marginBottom:10}}><label style={LBL}>알레르기 메모 (한국어)</label><input value={pf.allergenNoteKo||""} onChange={e=>setPf(p=>({...p,allergenNoteKo:e.target.value}))} type="text" placeholder="예: 땅콩을 사용한 제품과 같은 제조시설에서 제조" style={INP}/></div>
+          <div style={{marginBottom:10}}><label style={LBL}>Allergen note (EN)</label><input value={pf.allergenNoteEn||""} onChange={e=>setPf(p=>({...p,allergenNoteEn:e.target.value}))} type="text" placeholder="e.g. Made in a facility that also processes peanuts" style={INP}/></div>
+          <div style={{marginBottom:10}}><label style={LBL}>보관 방법 (한국어)</label><input value={pf.storageKo||""} onChange={e=>setPf(p=>({...p,storageKo:e.target.value}))} type="text" placeholder="예: 냉동 보관, 해동 후 24시간 이내 섭취" style={INP}/></div>
+          <div><label style={LBL}>Storage (EN)</label><input value={pf.storageEn||""} onChange={e=>setPf(p=>({...p,storageEn:e.target.value}))} type="text" placeholder="e.g. Keep frozen. Use within 24 hours after thawing" style={INP}/></div>
+        </div>
         <div style={{marginBottom:12}}>
           <label style={{...LBL,marginBottom:6}}>🏷️ 제품 태그</label>
           <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:8}}>{(pf.tags||[]).map((tag,i)=>(<span key={i} style={{display:"inline-flex",alignItems:"center",gap:6,background:tag.color||"#EAF5FA",color:tag.textColor||"#2980B9",padding:"5px 12px",borderRadius:20,fontSize:12,fontWeight:600}}><span>{tag.label}</span><button onClick={()=>setPf(p=>{const nt=[...(p.tags||[])];nt.splice(i,1);return{...p,tags:nt};})} style={{background:"none",border:"none",cursor:"pointer",color:"inherit",fontSize:13,padding:0,lineHeight:1,fontWeight:700}}>✕</button></span>))}</div>

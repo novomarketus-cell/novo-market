@@ -7,6 +7,7 @@ import { addMyOrder, listMyOrders, removeMyOrder, clearMyOrders, fetchMyOrders }
 import OrderView from "./order-view";
 import EditOrder from "./order-edit";
 import { editFailKind } from "./orderEdit";
+import { productInfo, ageBadge } from "./productInfo";
 import { basePrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty, pickVariant, bundlePrices, isUnpricedOption, hasUnpricedOption, isUnpricedLine } from "./pricing";
 import { minShortfall, productQty, withLineQty, flavorRows, editShortfall, cartLineOf } from "./cart";
 import { productPath, productIdFromPath, orderPath, orderTokenFromPath, viewKey, viewFromEntry, planHistory } from "./viewNav";
@@ -116,6 +117,7 @@ const T = {
     ask:"Questions? DM us on Instagram", dm:"Send a DM",
     footPickup:"Buena Park pickup", footPay:"Payment", footPayV:"Venmo @novo_market, Zelle 949-330-9090",
     sold:"Sold out", askPrice:"Ask for price", askPriceBtn:"Ask for the price on Instagram", noPhoto:"Photo coming",
+    infoTitle:"Product info", infoAge:"Age", infoIng:"Ingredients", infoAllergen:"Allergens", infoAllergenNone:"None", infoAllergenNote:"Allergen note", infoStorage:"Storage", infoCheck:"Please check the package label for the most accurate information.",
     add:"Add to cart", pickOpt:"Please select an option first",
     cardFrom:(n, pr) => `${n} for ${pr}`,
     count:n => `${n} products`, allBrand:"All brands", noResult:"No products match", clear:"Clear filters",
@@ -234,6 +236,7 @@ const T = {
     ask:"궁금한 점은 인스타그램 DM으로", dm:"DM 보내기",
     footPickup:"부에나파크 픽업", footPay:"결제", footPayV:"Venmo @novo_market, Zelle 949-330-9090",
     sold:"품절", askPrice:"가격 문의", askPriceBtn:"인스타그램으로 가격 묻기", noPhoto:"사진 준비 중",
+    infoTitle:"상품 정보", infoAge:"월령", infoIng:"원재료", infoAllergen:"알레르기", infoAllergenNone:"없음", infoAllergenNote:"알레르기 메모", infoStorage:"보관 방법", infoCheck:"정확한 정보는 제품 포장의 표시를 확인해 주세요",
     add:"담기", pickOpt:"옵션을 먼저 선택해주세요",
     cardFrom:(n, pr) => `${n}개 ${pr}부터`,
     count:n => `상품 ${n}개`, allBrand:"모든 브랜드", noResult:"찾는 상품이 없어요", clear:"필터 지우기",
@@ -925,14 +928,16 @@ export default function NovoMarket() {
     const b0 = p.mixMatch ? bundlePrices(p)[0] : null;
     const bt = bestTier(p);
     const bulkTxt = b0 && !b0.plus ? t.cardFrom(b0.qty, fmt(b0.total)) : bt ? t.bulkLine(bt.qty, fmt(bt.price)) : null;
+    const age = ageBadge(p.ageMonths, lang);
     const tags = safeTags(p);
+    const badges = [...(age ? [age] : []), ...tags].slice(0, 2);
     const quick = () => (hasVars(p) || !price ? openDetail(p) : addToCart(p));
     return (
       <div key={p.id} style={{ minWidth: 0 }}>
         <div style={{ position: "relative" }}>
           <button type="button" onClick={() => openDetail(p)} aria-label={pName(p)} style={{ ...B, display: "block", width: "100%" }}>{photo(p, { dim: so, radius: wide ? 22 : 18 })}</button>
           {so ? <span style={{ position: "absolute", left: 8, top: 8, fontSize: 11.5, fontWeight: 700, color: C.wh, background: "rgba(29,29,31,.72)", borderRadius: 999, padding: "5px 9px" }}>{t.sold}</span>
-            : tags.length > 0 && <span style={{ position: "absolute", left: 8, top: 8, right: 8, display: "flex", gap: 4, flexWrap: "wrap", pointerEvents: "none" }}>{tags.slice(0, 2).map(g => tagChip(g, true))}</span>}
+            : badges.length > 0 && <span style={{ position: "absolute", left: 8, top: 8, right: 8, display: "flex", gap: 4, flexWrap: "wrap", pointerEvents: "none" }}>{badges.map(g => tagChip(g, true))}</span>}
           {!so && (
             <button type="button" onClick={quick} aria-label={`${pName(p)} ${t.add}`}
               style={{ ...B, ...(n ? { background: C.pri } : GLASS), position: "absolute", right: 8, bottom: 8, width: 38, height: 38, borderRadius: 19, color: n ? C.wh : C.ink, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: n ? "none" : "0 1px 3px rgba(0,0,0,.08)" }}>
@@ -1289,7 +1294,7 @@ export default function NovoMarket() {
   /* ─── Product detail ─── */
   const renderDetail = () => {
     const p = activeProducts.find(x => x.id === selProd); if (!p) return null;
-    const nm = pName(p); const dc = pDesc(p); const bp = basePrice(p); const sv = pickVariant(p, selVariant);
+    const nm = pName(p); const dc = pDesc(p); const info = productInfo(p, lang); const bp = basePrice(p); const sv = pickVariant(p, selVariant);
     const mix = p.mixMatch && p.variants && p.variants.length > 0; const tq = selectedTierQty(p, cart, sv?.label); const tp = tq > 0 ? unitPriceAt(p, sv?.label, tq) : bp;
     const priced = priceOf(p) > 0;
     const so = soldOf(p);
@@ -1454,6 +1459,26 @@ export default function NovoMarket() {
                 </div>
                 {long && <button type="button" style={{ ...PILL, marginTop: 10, background: C.fill, fontSize: 14, padding: "10px 16px" }} onClick={() => setDescOpen(!descOpen)} aria-expanded={descOpen}>{descOpen ? t.descLess : t.descMore}</button>}
               </div>
+            )}
+            {info && (
+              <section style={{ marginTop: 28, background: C.fill, borderRadius: 16, padding: "16px 16px 14px" }}>
+                <h2 style={H2}>{t.infoTitle}</h2>
+                {[
+                  info.age && [t.infoAge, info.age],
+                  info.ingredients && [t.infoIng, info.ingredients],
+                  info.allergens !== null && [t.infoAllergen, info.allergens.length === 0
+                    ? <span style={{ fontWeight: 600 }}>{t.infoAllergenNone}</span>
+                    : <span style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>{info.allergens.map(a => <span key={a} style={{ fontSize: 13, fontWeight: 700, padding: "5px 10px", borderRadius: 999, background: C.dangerL, color: C.danger }}>{a}</span>)}</span>],
+                  info.allergenNote && [t.infoAllergenNote, info.allergenNote],
+                  info.storage && [t.infoStorage, info.storage],
+                ].filter(Boolean).map(([k, v], i) => (
+                  <div key={k} style={{ display: "flex", flexDirection: wide ? "row" : "column", gap: wide ? 16 : 4, padding: "11px 0", borderTop: i ? `1px solid ${C.line}` : "none", marginTop: i ? 0 : 8, fontSize: 14.5, lineHeight: 1.6, color: C.txt }}>
+                    <span style={{ flex: wide ? "0 0 84px" : "none", fontSize: 13, fontWeight: 600, color: C.mid, paddingTop: wide ? 1 : 0 }}>{k}</span>
+                    <span style={{ flex: 1, minWidth: 0, whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{v}</span>
+                  </div>
+                ))}
+                {(info.ingredients || info.allergens !== null) && <div style={{ fontSize: 12, color: C.light, marginTop: 4 }}>{t.infoCheck}</div>}
+              </section>
             )}
           </div>
         </div>
