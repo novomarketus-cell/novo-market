@@ -81,6 +81,21 @@ test("create, then get, paid, and a refused edit, through the endpoint", async (
   assert.equal((await call({ action: "cancel", token: c.body.token })).body.error, "not_cancellable");
 });
 
+test("create stores addr2 on the order when given, nothing when not, and refuses one over 40 characters", async () => {
+  const withApt = await call({ action: "create", ...valid({ addr2: "apt 204" }) });
+  assert.equal(withApt.status, 200, JSON.stringify(withApt));
+  assert.equal((await orderByToken(withApt.body.token)).customer.addr2, "APT 204");
+  assert.ok(!JSON.stringify(withApt.body).includes("APT 204")); // the customer's own view never shows it
+  const without = await call({ action: "create", ...valid() });
+  assert.equal(without.status, 200);
+  assert.equal("addr2" in (await orderByToken(without.body.token)).customer, false);
+  const long = await call({ action: "create", ...valid({ addr2: "x".repeat(41) }) });
+  assert.deepEqual(long, { status: 400, body: { error: "bad_input", detail: { field: "addr2" } } });
+  const pickup = await call({ action: "create", ...valid({ deliveryMethod: "buena_park", addr2: "apt 5", expectedTotal: 20 }) });
+  assert.equal(pickup.status, 200, JSON.stringify(pickup));
+  assert.equal("addr2" in (await orderByToken(pickup.body.token)).customer, false);
+});
+
 test("domain refusals are 409: out_of_stock on create", async () => {
   await seedProduct("puff", { price: 20, stock: 0 });
   const r = await call({ action: "create", ...valid() });

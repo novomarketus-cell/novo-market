@@ -23,7 +23,7 @@ export const isEmail = v => { const e = typeof v === "string" ? v.trim() : ""; r
 // What POST /api/order create takes. requestId is added by the caller (see keepRequestId).
 export const createPayload = ({ lines, info, deliveryMethod, coupon, lang, expectedTotal, requestId }) => ({
   name: info.name, phone: info.phone, email: String(info.email || "").trim(), igHandle: info.ig || "",
-  deliveryMethod, address: info.addr || "", city: info.city || "", state: info.state || "", zip: info.zip || "", gateCode: info.gateCode || "",
+  deliveryMethod, address: info.addr || "", ...(deliveryMethod === "delivery" && info.addr2 ? { addr2: info.addr2 } : {}), city: info.city || "", state: info.state || "", zip: info.zip || "", gateCode: info.gateCode || "",
   lang, promoCode: coupon && coupon.code ? coupon.code : "", expectedTotal, lines,
   ...(requestId ? { requestId } : {}),
 });
@@ -36,6 +36,7 @@ export const keepRequestId = (prev, payload, make = makeRequestId) => {
   // Only what makes a different order counts: the language and the fields the server drops for this delivery method do not.
   const m = rest.deliveryMethod;
   if (m === "buena_park") { rest.address = ""; rest.city = ""; rest.state = ""; }
+  if (m !== "delivery") delete rest.addr2;
   if (m !== "delivery") rest.zip = "";
   if (m !== "irvine") rest.gateCode = "";
   const sig = JSON.stringify(rest);

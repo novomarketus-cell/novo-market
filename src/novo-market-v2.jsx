@@ -38,8 +38,8 @@ const englishOnly = v => v.replace(/[^\x20-\x7E]/g, "");
 const STORE = getStore();
 // Checkout details: only the fields persist.js lists (INFO_FIELDS) are read or written; the gate code is never kept.
 // Each stored value goes through the same rule as handleInfoChange, so it can't hold anything a typed value couldn't.
-const INFO_RULE = { email: v => englishOnly(v).replace(/\s/g, "").slice(0, 120), ig: v => englishOnly(v).replace(/\s/g, "").slice(0, 40), phone: formatPhone, state: v => englishOnly(v).toUpperCase().slice(0, 2), zip: v => v.replace(/\D/g, "").slice(0, 5), name: v => englishOnly(v).toUpperCase(), addr: v => englishOnly(v).toUpperCase(), city: v => englishOnly(v).toUpperCase() };
-const BLANK_INFO = { name:"", phone:"", email:"", ig:"", addr:"", city:"", state:"", zip:"", gateCode:"" }; // the form's own fields; a field missing from storage stays empty
+const INFO_RULE = { email: v => englishOnly(v).replace(/\s/g, "").slice(0, 120), ig: v => englishOnly(v).replace(/\s/g, "").slice(0, 40), phone: formatPhone, state: v => englishOnly(v).toUpperCase().slice(0, 2), zip: v => v.replace(/\D/g, "").slice(0, 5), name: v => englishOnly(v).toUpperCase(), addr: v => englishOnly(v).toUpperCase(), addr2: v => englishOnly(v).toUpperCase().slice(0, 40), city: v => englishOnly(v).toUpperCase() };
+const BLANK_INFO = { name:"", phone:"", email:"", ig:"", addr:"", addr2:"", city:"", state:"", zip:"", gateCode:"" }; // the form's own fields; a field missing from storage stays empty
 const cleanInfo = i => ({ ...BLANK_INFO, ...Object.fromEntries(INFO_FIELDS.map(k => [k, (INFO_RULE[k] || englishOnly)(typeof i[k] === "string" ? i[k] : "")])) });
 const savedInfo = () => { const s = unpackInfo(loadJSON(STORE, INFO_KEY)); return s ? cleanInfo(s.info) : null; };
 
@@ -201,7 +201,7 @@ const T = {
     dBP:"Buena Park pickup", dBPD:"Pick up at Tint Crew",
     bpAddr:"6905 Oslo Circle, Ste I, Buena Park, CA 90621", bpHours:"Mon–Fri 9AM–5PM, Sat 8AM–4PM", pickPay:"Pickup orders are paid ahead by Venmo or Zelle too · we don't take cash", stepsLbl:"Order steps", steps:["Cart", "Your details", "Payment"], stepOf:(n, m, name) => `Step ${n} of ${m}: ${name}`,
     who:"Recipient", englishOnly:"This prints on the shipping label, so type in English.",
-    name:"Full name", phone:"Phone number", addr:"Street address", gateCode:"Gate code (if any)", city:"City", state:"State", zipShort:"ZIP",
+    name:"Full name", phone:"Phone number", addr:"Street address", addr2:"Apt, suite, unit (optional)", gateCode:"Gate code (if any)", city:"City", state:"State", zipShort:"ZIP",
     addrWarn:"Please enter your address accurately. We are not responsible for deliveries to a wrong address.",
     submit:"Place order", submitting:"Placing order…", fillAll:"Please fill in every field",
     eNeedItems:"Please add items to cart", eName:"Please enter your name", ePhone:"Please enter a 10-digit phone number", eAddr:"Please enter your street address", eCity:"Please enter your city", eState:"Please enter your state (for example CA)", eZip:"Please enter a 5-digit ZIP code", eGate:"Please enter the gate code", couponOn:"Coupon already applied", soldMsg:"Out of stock", playVideo:"Play video", footHow:"How to order",
@@ -322,7 +322,7 @@ const T = {
     dBP:"부에나파크 픽업", dBPD:"Tint Crew에서 받기",
     bpAddr:"6905 Oslo Circle, Ste I, Buena Park, CA 90621", bpHours:"월–금 9AM–5PM, 토 8AM–4PM", pickPay:"픽업도 Venmo·Zelle로 미리 결제해요 · 현금은 받지 않아요", stepsLbl:"주문 단계", steps:["장바구니", "주문 정보", "송금"], stepOf:(n, m, name) => `${m}단계 중 ${n}단계: ${name}`,
     who:"받는 분", englishOnly:"배송 라벨에 인쇄되니 영어로 적어 주세요.",
-    name:"이름", phone:"전화번호", addr:"주소", gateCode:"게이트 코드 (있으면)", city:"도시", state:"주", zipShort:"ZIP",
+    name:"이름", phone:"전화번호", addr:"주소", addr2:"동·호수 (선택)", gateCode:"게이트 코드 (있으면)", city:"도시", state:"주", zipShort:"ZIP",
     addrWarn:"주소를 정확히 적어 주세요. 잘못 적은 주소로 간 배송은 책임지지 않아요.",
     submit:"주문 넣기", submitting:"주문 넣는 중…", fillAll:"빈칸을 모두 채워 주세요",
     eNeedItems:"상품을 선택해 주세요", eName:"이름을 입력해 주세요", ePhone:"전화번호 10자리를 입력해 주세요", eAddr:"주소를 입력해 주세요", eCity:"도시를 입력해 주세요", eState:"주(State)를 입력해 주세요 (예: CA)", eZip:"우편번호 5자리를 입력해 주세요", eGate:"게이트 코드를 입력해 주세요", couponOn:"이미 쿠폰이 적용되었어요", soldMsg:"품절된 상품이에요", playVideo:"동영상 재생", footHow:"주문 방법",
@@ -700,6 +700,7 @@ export default function NovoMarket() {
     else if (key === "state") setInfo(p => ({ ...p, state: englishOnly(val).toUpperCase().slice(0, 2) }));
     else if (key === "zip") setInfo(p => ({ ...p, zip: val.replace(/\D/g, "").slice(0, 5) }));
     else if (key === "name" || key === "addr" || key === "city") setInfo(p => ({ ...p, [key]: englishOnly(val).toUpperCase() }));
+    else if (key === "addr2") setInfo(p => ({ ...p, addr2: INFO_RULE.addr2(val) }));
     else if (key === "gateCode") setInfo(p => ({ ...p, gateCode: englishOnly(val) }));
     else setInfo(p => ({ ...p, [key]: englishOnly(val) }));
   };
@@ -1728,7 +1729,8 @@ export default function NovoMarket() {
             {deliveryMethod !== "buena_park" && (
               <>
                 <div style={{ ...NOTE, margin: "4px 0 12px" }}>{t.addrWarn}</div>
-                {field("addr", t.addr, "123 MAIN ST, APT 4B", "address-line1")}
+                {field("addr", t.addr, "123 MAIN ST", "address-line1")}
+                {deliveryMethod === "delivery" && field("addr2", t.addr2, "APT 204", "address-line2")}
                 {deliveryMethod === "irvine" && field("gateCode", t.gateCode, "#1234", "off")}
                 <div style={{ display: "grid", gridTemplateColumns: deliveryMethod === "delivery" ? "2fr 1fr 1.3fr" : "2fr 1fr", gap: 8 }}>
                   {field("city", t.city, "LOS ANGELES", "address-level2")}
@@ -1883,7 +1885,7 @@ export default function NovoMarket() {
           <div style={{ ...NUM, fontSize: 21, overflowWrap: "anywhere", lineHeight: 1.3 }}>{info.email.trim()}</div>
           <div style={{ fontSize: 13, color: C.mid, margin: "16px 0 4px" }}>{pickup ? t.dBP : t.confirmAddr}</div>
           <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.5, overflowWrap: "anywhere" }}>
-            {pickup ? t.bpAddr : <>{info.addr}<br />{info.city}, {info.state} {info.zip}</>}
+            {pickup ? t.bpAddr : <>{info.addr}{deliveryMethod === "delivery" && info.addr2 ? `, ${info.addr2}` : ""}<br />{info.city}, {info.state} {info.zip}</>}
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: 16 }}>
             <span style={{ fontSize: 14, color: C.mid }}>{t.total}</span>

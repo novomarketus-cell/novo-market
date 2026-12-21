@@ -12,7 +12,7 @@ const MAX_QTY = 999;
 // Left out on purpose: gate code, and anything about the order itself (there is no payment id any more).
 // Email and phone are remembered like the address: only when the customer ticks "remember on this device", under that same consent,
 // because the email is required on every order and would otherwise be typed again each time.
-export const INFO_FIELDS = ["name", "phone", "email", "addr", "city", "state", "zip", "ig"];
+export const INFO_FIELDS = ["name", "phone", "email", "addr", "addr2", "city", "state", "zip", "ig"];
 
 /* ─── Storage access: every call is safe when localStorage is blocked, full or missing ─── */
 export const getStore = () => {

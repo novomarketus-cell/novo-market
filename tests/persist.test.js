@@ -94,7 +94,7 @@ test("packInfo stores only when the customer opted in, and never the gate code o
   const info = { name: "JANE KIM", phone: "(714) 555-0100", email: "jane@example.com", ig: "jane.kim", addr: "1 MAIN ST", city: "IRVINE", state: "CA", zip: "92618", gateCode: "#1234", payId: "@jane" };
   assert.equal(packInfo(info, false), null);
   const packed = packInfo(info, true);
-  assert.deepEqual(packed.info, { name: "JANE KIM", phone: "(714) 555-0100", email: "jane@example.com", addr: "1 MAIN ST", city: "IRVINE", state: "CA", zip: "92618", ig: "jane.kim" });
+  assert.deepEqual(packed.info, { name: "JANE KIM", phone: "(714) 555-0100", email: "jane@example.com", addr: "1 MAIN ST", addr2: "", city: "IRVINE", state: "CA", zip: "92618", ig: "jane.kim" });
   const text = JSON.stringify(packed);
   assert.ok(!text.includes("#1234") && !text.includes("@jane") && !text.includes("gateCode") && !text.includes("payId"));
   assert.ok(packed.info.email === "jane@example.com"); // the email is kept under the same "remember" consent as the phone and address
@@ -103,12 +103,12 @@ test("packInfo stores only when the customer opted in, and never the gate code o
 
 test("unpackInfo accepts only a valid opted-in record and ignores extra fields", () => {
   const packed = packInfo({ name: "A", phone: "1", addr: "", city: "", state: "", zip: "" }, true);
-  assert.deepEqual(unpackInfo(packed), { info: { name: "A", phone: "1", email: "", addr: "", city: "", state: "", zip: "", ig: "" } });
+  assert.deepEqual(unpackInfo(packed), { info: { name: "A", phone: "1", email: "", addr: "", addr2: "", city: "", state: "", zip: "", ig: "" } });
   assert.equal(unpackInfo({ ...packed, remember: false }), null);
   assert.equal(unpackInfo({ ...packed, v: 2 }), null);
   assert.equal(unpackInfo(null), null);
   const withExtra = { v: 1, remember: true, info: { name: "A", gateCode: "#1", phone: 5 } };
-  assert.deepEqual(unpackInfo(withExtra), { info: { name: "A", phone: "", email: "", addr: "", city: "", state: "", zip: "", ig: "" } });
+  assert.deepEqual(unpackInfo(withExtra), { info: { name: "A", phone: "", email: "", addr: "", addr2: "", city: "", state: "", zip: "", ig: "" } });
 });
 
 test("readLang accepts ko and en only", () => {
@@ -137,4 +137,12 @@ test("storage helpers survive blocked or full storage", () => {
 
 test("getStore gives null when there is no localStorage (as in node)", () => {
   assert.equal(getStore(), null);
+});
+
+test("the apt / suite / unit line is remembered with the address, under the same consent", () => {
+  const info = { name: "A", phone: "1", addr: "1 MAIN ST", addr2: "APT 204", city: "IRVINE", state: "CA", zip: "92618" };
+  assert.equal(packInfo(info, false), null);
+  assert.equal(packInfo(info, true).info.addr2, "APT 204");
+  assert.equal(unpackInfo(packInfo(info, true)).info.addr2, "APT 204");
+  assert.equal(unpackInfo(packInfo({ ...info, addr2: undefined }, true)).info.addr2, ""); // an older save has no addr2: empty
 });

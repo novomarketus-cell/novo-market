@@ -12,7 +12,7 @@ import { adminGate, loginErrorMessage } from "./adminGate";
 import { adminApi, setAdminTokenSource } from "./api";
 import FramedImg from "./FramedImg";
 import { frameOf, frameFields, dragFrame, isDefaultFrame, resetFrame } from "./photoFrame";
-import { csvCell, csvRow } from "./csv";
+import { csvCell, csvRow, shippingCsv } from "./csv";
 import { ALLERGENS, toProductInfoFields, fromProductDoc } from "./productInfo";
 import { stockDeltas } from "./stockDeltas";
 import { errKo, skipReasonKo, toMs, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
@@ -376,7 +376,7 @@ function AdminDashboard({onLogout}) {
   const overdue=useMemo(()=>orders.filter(o=>isOverdue(o,now)).sort((a,b)=>(toMs(a.payDeadline)||0)-(toMs(b.payDeadline)||0)),[orders,now]);
   const cleanup=useMemo(()=>orders.filter(needsCleanup).sort((a,b)=>(toMs(a.createdAt)||0)-(toMs(b.createdAt)||0)),[orders]);
   const heldMap=useMemo(()=>heldByOrders(orders),[orders]);
-  const exportCSV=()=>{const s=orders.filter(o=>o.status==="confirmed"||o.status==="preparing");if(!s.length){noti("배송할 주문이 없습니다");return;}const head=["Order Number","Order Code","Name","Email","Instagram","Address","City","State","ZIP","Phone","Items","Total","Delivery","Gate Code"];const csv=[csvRow(head),...s.map(o=>csvRow([o.orderNum,o.code,o.customer?.name,o.email,o.igHandle,o.customer?.address,o.customer?.city,o.customer?.state,o.customer?.zip,o.phone,(o.items||[]).map(i=>`${i.name} x${i.qty}`).join("; "),(o.total||0).toFixed(2),o.deliveryMethod||"delivery",o.customer?.gateCode]))].join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`novo_shipping_${new Date().toISOString().slice(0,10)}.csv`;a.click();noti(`${s.length}건 CSV 다운로드`);};
+  const exportCSV=()=>{const s=orders.filter(o=>o.status==="confirmed"||o.status==="preparing");if(!s.length){noti("배송할 주문이 없습니다");return;}const csv=shippingCsv(s);const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`novo_shipping_${new Date().toISOString().slice(0,10)}.csv`;a.click();noti(`${s.length}건 CSV 다운로드`);};
   const handleDeleteProduct=async id=>{const pr=products.find(x=>x.id===id);if(!window.confirm(`"${pr?.nameKo||pr?.nameEn||id}" 제품을 삭제하시겠습니까?\n삭제하면 되돌릴 수 없습니다.`))return;try{await deleteProduct(id);noti("제품 삭제 완료");}catch(e){noti(`제품 삭제 실패 — 삭제되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}};
   // Every order change goes to the server (it checks the status, moves the stock and writes the history). Returns true when it went through.
   const runOrder=async(o,orderAction,payload)=>{try{await adminApi("order",{orderId:o._docId,orderAction,...(payload?{payload}:{})});return {ok:true};}catch(e){return {ok:false,error:e};}};
@@ -471,7 +471,7 @@ function AdminDashboard({onLogout}) {
           </div>
           <div style={{fontSize:13,color:C.tLight}}>{o.customer?.name} · {o.phone}</div>
           {(o.email||o.igHandle)&&<div style={{fontSize:12,color:C.tLight}}>{o.email&&`✉ ${o.email}`}{o.email&&o.igHandle&&" · "}{o.igHandle&&`📷 @${o.igHandle}`}</div>}
-          <div style={{fontSize:12,color:C.tLight}}>{o.customer?.address}, {o.customer?.city}, {o.customer?.state} {o.customer?.zip}</div>
+          <div style={{fontSize:12,color:C.tLight}}>{o.customer?.address}{o.customer?.addr2&&`, ${o.customer.addr2}`}, {o.customer?.city}, {o.customer?.state} {o.customer?.zip}</div>
           <div style={{fontSize:12,color:C.tLight}}>{o.deliveryMethod==="irvine"?"🏠 얼바인 배달":o.deliveryMethod==="buena_park"?"📍 부에나파크 픽업":"🚚 택배"}{o.customer?.gateCode&&` · Gate: ${o.customer.gateCode}`}{o.paymentMethod&&` · ${o.paymentMethod}`}{o.senderName&&` · 보낸 사람: ${o.senderName}`}</div>
           {(o.paymentStatus||o.fulfillmentStatus)&&<div style={{fontSize:12,color:C.tLight}}>결제: {PAYMENT_KO[o.paymentStatus]||o.paymentStatus||"-"} · 처리: {FULFILL_KO[o.fulfillmentStatus]||o.fulfillmentStatus||"-"}</div>}
           {dl&&o.status==="pending_payment"&&<div style={{fontSize:12,color:late?C.danger:C.tLight,fontWeight:late?700:400}}>입금 기한: {fmtTime(dl)}</div>}

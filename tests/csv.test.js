@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { csvCell, csvRow } from "../src/csv.js";
+import { csvCell, csvRow, SHIPPING_HEAD, shippingRow, shippingCsv } from "../src/csv.js";
 
 test("plain text and numbers are written as they are", () => {
   assert.equal(csvCell("Kim"), "Kim");
@@ -38,4 +38,24 @@ test("a dash or equals sign in the middle is left alone", () => {
 
 test("csvRow joins cells with commas", () => {
   assert.equal(csvRow(["A", "b,c", null, 3]), 'A,"b,c",,3');
+});
+
+test("the shipping CSV keeps every old column where it was and puts Address 2 last", () => {
+  const old = ["Order Number", "Order Code", "Name", "Email", "Instagram", "Address", "City", "State", "ZIP", "Phone", "Items", "Total", "Delivery", "Gate Code"];
+  assert.deepEqual(SHIPPING_HEAD.slice(0, old.length), old);
+  assert.equal(SHIPPING_HEAD[old.length], "Address 2");
+  assert.equal(SHIPPING_HEAD.length, old.length + 1);
+});
+
+test("the shipping CSV puts addr2 in the Address 2 column, and an order without it gets an empty cell", () => {
+  const o = { orderNum: "N-1", code: "N-1", email: "a@b.co", phone: "(714) 555-0100", total: 49, items: [{ name: "Puff", qty: 2 }], deliveryMethod: "delivery",
+    customer: { name: "JANE", address: "1 MAIN ST", addr2: "APT 204", city: "IRVINE", state: "CA", zip: "92618", gateCode: "" } };
+  const [head, a, b] = shippingCsv([o, { ...o, customer: { ...o.customer, addr2: undefined } }]).split("\n");
+  assert.equal(head.split(",").pop(), "Address 2");
+  assert.equal(a.split(",").pop(), "APT 204");
+  assert.equal(a.split(",")[5], "1 MAIN ST"); // Address is still the sixth column
+  assert.equal(b.split(",").length, head.split(",").length); // same number of cells, last one empty
+  assert.equal(b.split(",").pop(), "");
+  assert.equal(shippingRow({ orderNum: "N-2" }).length, SHIPPING_HEAD.length); // an old order with almost nothing in it
+  assert.equal(shippingCsv([{ ...o, customer: { ...o.customer, addr2: "=1+1" } }]).split("\n")[1].split(",").pop(), "'=1+1"); // a spreadsheet formula is defused
 });

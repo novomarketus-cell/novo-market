@@ -76,3 +76,18 @@ test("checkoutErrors: marks each empty or wrong field, by delivery method", () =
   assert.equal(firstErrorField({ zip: "zip", phone: "phone" }), "phone");
   assert.equal(firstErrorField({}), null);
 });
+
+test("addr2 goes in the payload for shipping only when typed, and a different apt is a different order", () => {
+  const withApt = { ...base, info: { ...info, addr2: "APT 204" } };
+  assert.equal(createPayload(withApt).addr2, "APT 204");
+  assert.equal("addr2" in createPayload(base), false); // empty or missing: the field is not sent
+  assert.equal("addr2" in createPayload({ ...withApt, info: { ...info, addr2: "" } }), false);
+  assert.equal("addr2" in createPayload({ ...withApt, deliveryMethod: "buena_park" }), false); // pickup has no address
+  let n = 0; const make = () => `id-${++n}`.padEnd(20, "0");
+  const a = keepRequestId(null, createPayload(withApt), make);
+  assert.equal(keepRequestId(a, createPayload(withApt), make).id, a.id);
+  assert.notEqual(keepRequestId(a, createPayload({ ...base, info: { ...info, addr2: "APT 205" } }), make).id, a.id);
+  const p = { ...withApt, deliveryMethod: "buena_park" };
+  const b = keepRequestId(null, createPayload(p), make);
+  assert.equal(keepRequestId(b, createPayload({ ...p, info: { ...info, addr2: "APT 9" } }), make).id, b.id);
+});

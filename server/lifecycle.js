@@ -122,9 +122,11 @@ export const cleanInput = raw => {
 
   const pickup = deliveryMethod === "buena_park";
   const address = pickup ? "" : str(r.address).toUpperCase();
+  const addr2 = pickup ? "" : str(r.addr2).toUpperCase(); // optional apt / suite / unit line; checked like the street
   const city = pickup ? "" : str(r.city).toUpperCase();
   const state = pickup ? "" : str(r.state).toUpperCase();
   if (address.length > 100 || (deliveryMethod === "delivery" && !address)) return bad("address");
+  if (addr2.length > 40) return bad("addr2");
   if (city.length > 60 || (deliveryMethod === "delivery" && !city)) return bad("city");
   if (state.length > 20 || (deliveryMethod === "delivery" && !state)) return bad("state");
   const zip = deliveryMethod === "delivery" ? str(r.zip) : "";
@@ -144,7 +146,7 @@ export const cleanInput = raw => {
   if (!merged.ok) return merged;
   const lines = merged.lines;
 
-  return { ok: true, input: { name, phone, phoneDigits: phoneDigitsOf(phone), email, igHandle, deliveryMethod, address, city, state, zip, gateCode, lang, promoCode, requestId, expectedTotal, lines } };
+  return { ok: true, input: { name, phone, phoneDigits: phoneDigitsOf(phone), email, igHandle, deliveryMethod, address, addr2, city, state, zip, gateCode, lang, promoCode, requestId, expectedTotal, lines } };
 };
 
 const totalsDetail = t => ({ subtotal: t.subtotal, discount: t.discount, shipping: t.shipping, total: t.total });
@@ -173,7 +175,7 @@ export const planCreate = ({ input, products, promo, code, token, now, openUnpai
     deliveryMethod: input.deliveryMethod, items: t.items,
     subtotal: t.subtotal, discount: t.discount, shipping: t.shipping, total: t.total,
     promo: promoSnapshot(usePromo),
-    customer: { name: input.name, address: input.address, city: input.city, state: input.state, zip: input.zip, gateCode: input.gateCode },
+    customer: { name: input.name, address: input.address, ...(input.addr2 ? { addr2: input.addr2 } : {}), city: input.city, state: input.state, zip: input.zip, gateCode: input.gateCode },
     phone: input.phone, phoneDigits: input.phoneDigits ?? phoneDigitsOf(input.phone), email: input.email, igHandle: input.igHandle, lang: input.lang,
     stockDeducted: true, payDeadline: now + PAY_WINDOW_MS,
     paymentMethod: null, senderName: null, trackingNum: "",

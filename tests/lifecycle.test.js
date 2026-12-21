@@ -649,3 +649,27 @@ test("promoUsable is the coupon rule planCreate uses", () => {
   assert.equal(promoUsable(p({ expiresAt: "not a date" }), now), false);
   for (const none of [undefined, null, ""]) assert.equal(promoUsable(p({ expiresAt: none }), now), true);
 });
+
+// ---------- addr2 (optional apt / suite / unit line) ----------
+
+test("addr2 is optional, upper-cased and trimmed, and kept on a shipped order; no addr2 means no field at all", () => {
+  assert.equal(input().addr2, ""); // missing: empty input
+  assert.equal(input({ addr2: "  apt 204 " }).addr2, "APT 204");
+  assert.equal(input({ addr2: 5 }).addr2, ""); // not a string: treated as empty, like the street
+  assert.deepEqual(create({ addr2: "apt 204" }).order.customer, { name: "TEST BUYER", address: "1 TEST ST", addr2: "APT 204", city: "IRVINE", state: "CA", zip: "92618", gateCode: "" });
+  assert.equal("addr2" in create().order.customer, false); // an order without it looks exactly like an old one
+  assert.equal("addr2" in create({ addr2: "   " }).order.customer, false);
+});
+
+test("addr2 over 40 characters is refused as bad_input addr2; 40 is fine; pickup drops it", () => {
+  const bad = cleanInput(raw({ addr2: "x".repeat(41) }));
+  assert.equal(bad.ok, false); assert.equal(bad.code, "bad_input"); assert.equal(bad.detail.field, "addr2");
+  assert.equal(input({ addr2: "x".repeat(40) }).addr2.length, 40);
+  assert.equal(input({ deliveryMethod: "buena_park", addr2: "apt 5" }).addr2, "");
+  assert.equal("addr2" in create({ deliveryMethod: "buena_park", addr2: "apt 5", expectedTotal: 40 }).order.customer, false);
+});
+
+test("the customer view never carries addr2", () => {
+  const v = publicView(create({ addr2: "apt 204" }).order, now);
+  assert.ok(!JSON.stringify(v).includes("APT 204"));
+});
