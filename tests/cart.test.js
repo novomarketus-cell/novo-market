@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { productQty, minShortfall, withLineQty, flavorRows, editShortfall } from "../src/cart.js";
+import { productQty, minShortfall, withLineQty, flavorRows, editShortfall, packStepOf, packMismatch, editPackMismatch } from "../src/cart.js";
 
 const noodle = { id: "pN", minQty: 2, mixMatch: true };
 const cl = (pid, variant, qty) => ({ id: variant ? `${pid}__${variant}` : pid, productId: pid, ...(variant ? { variant } : {}), qty });
@@ -52,4 +52,37 @@ test("editShortfall only blocks an edit that changes a short product", () => {
   assert.equal(editShortfall(p, [ol("일반맛", 2)], [ol("일반맛", 1)]), 1);
   assert.equal(editShortfall(p, [other], [other, ol("일반맛", 1)]), 1);
   assert.equal(editShortfall(p, [ol("일반맛", 1)], [ol("일반맛", 2)]), 0);
+});
+
+const box = { id: "pB", minQty: 5, packStep: 5, mixMatch: true };
+
+test("packStepOf: 0, 1, text and junk mean no pack size", () => {
+  assert.equal(packStepOf(box), 5);
+  for (const v of [undefined, null, 0, 1, -5, "abc", NaN]) assert.equal(packStepOf({ packStep: v }), 0);
+  assert.equal(packStepOf({ packStep: "5" }), 5);
+  assert.equal(packStepOf(null), 0);
+});
+
+test("packMismatch counts every flavor together and returns the quantity that is off", () => {
+  assert.equal(packMismatch(box, [cl("pB", "A", 2), cl("pB", "B", 3)]), 0);
+  assert.equal(packMismatch(box, [cl("pB", "A", 4), cl("pB", "B", 3)]), 7);
+  assert.equal(packMismatch(box, [cl("pB", "A", 10)]), 0);
+  assert.equal(packMismatch(box, [cl("pB", "A", 15)]), 0);
+  assert.equal(packMismatch(box, [cl("pB", "A", 9)]), 9);
+});
+
+test("packMismatch never blocks a product that is not in the cart or has no pack size", () => {
+  assert.equal(packMismatch(box, [cl("pX", null, 7)]), 0);
+  assert.equal(packMismatch({ id: "pX" }, [cl("pX", null, 7)]), 0);
+  assert.equal(packMismatch({ id: "pX", packStep: 0 }, [cl("pX", null, 7)]), 0);
+});
+
+test("editPackMismatch only blocks an edit that changes that product's quantity", () => {
+  const ol = (v, qty) => ({ id: "pB", variant: v, qty });
+  const other = { id: "pO", qty: 1 };
+  assert.equal(editPackMismatch(box, [ol("A", 7)], [ol("A", 7), other]), 0, "an old odd-sized order can still change other items");
+  assert.equal(editPackMismatch(box, [ol("A", 5)], [ol("A", 7)]), 7);
+  assert.equal(editPackMismatch(box, [ol("A", 5)], [ol("A", 10)]), 0);
+  assert.equal(editPackMismatch(box, [other], [other, ol("A", 3)]), 3);
+  assert.equal(editPackMismatch(box, [ol("A", 5)], [other]), 0, "removing the product is fine");
 });

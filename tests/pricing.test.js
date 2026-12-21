@@ -143,3 +143,11 @@ test("the new checks do not change existing price results", () => {
   assert.equal(unitPriceAt(partial, "A", 1), 5);
   assert.equal(unitPriceAt(partial, "B", 1), 0); // unchanged: the guard lives in the page, not in the price math
 });
+
+test("bundlePrices lists only pack-size multiples for a pack-size product", () => {
+  const box = { price: 4.5, minQty: 5, packStep: 5, mixMatch: true, tiered: [{ qty: 10, price: 4 }] };
+  assert.deepEqual(bundlePrices(box), [{ qty: 5, total: 22.5 }, { qty: 10, plus: true, unit: 4 }]);
+  assert.deepEqual(bundlePrices({ ...box, minQty: 0 }), [{ qty: 5, total: 22.5 }, { qty: 10, plus: true, unit: 4 }]);
+  assert.deepEqual(bundlePrices({ ...box, tiered: [{ qty: 12, price: 4 }] }), [{ qty: 5, total: 22.5 }, { qty: 10, total: 45 }, { qty: 15, plus: true, unit: 4 }]);
+  assert.equal(bundlePrices({ ...box, packStep: 0 }).length, 6);
+});

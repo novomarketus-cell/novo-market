@@ -2,6 +2,7 @@
 // The cart is stored as product id + option + quantity only. Names, prices and stock are never stored:
 // they are looked up again from the live product list when the cart is restored.
 import { unitPriceAt, isUnpricedOption } from "./pricing.js";
+import { packMismatch, packStepOf } from "./cart.js";
 
 export const CART_KEY = "novo.cart";
 export const INFO_KEY = "novo.info";
@@ -59,7 +60,8 @@ export const unpackCart = (raw, now = Date.now()) => {
 // Rebuild cart lines from stored lines and the live products. makeLine(product, variantObjOrNull, qty) builds a cart line.
 // notices: { kind, product?, variant?, qty?, min? } with kind one of
 //   gone (product removed or hidden), optionGone (flavor/size removed, or the product's options changed), soldOut, noPrice,
-//   reduced (less stock than saved; qty is what was kept), min (below the product's minimum quantity; the cart screen already blocks checkout).
+//   reduced (less stock than saved; qty is what was kept), min (below the product's minimum quantity; the cart screen already blocks checkout),
+//   pack (not a multiple of the product's packStep; step and qty say which; checkout is blocked the same way).
 export const restoreCart = (stored, products, makeLine) => {
   const lines = [];
   const notices = [];
@@ -82,6 +84,7 @@ export const restoreCart = (stored, products, makeLine) => {
     const min = Number(p && p.minQty) || 0;
     const q = lines.filter(x => pidOf(x) === p.id).reduce((n, x) => n + x.qty, 0);
     if (min > 0 && q < min && !notices.some(n => n.kind === "min" && n.product === p)) notices.push({ kind: "min", product: p, min });
+    if (packMismatch(p, lines) && !notices.some(n => n.kind === "pack" && n.product === p)) notices.push({ kind: "pack", product: p, step: packStepOf(p), qty: q });
   }
   return { lines, notices };
 };

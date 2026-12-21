@@ -1,7 +1,7 @@
 // The one function that prices an order: create, edit, add and the browser's previews.
 // Pure: no React, no Firebase. Works in cents inside, returns dollars.
 import { lineUnitPrice, isUnpricedLine } from "./pricing.js";
-import { minShortfall, editShortfall } from "./cart.js";
+import { minShortfall, editShortfall, packMismatch, editPackMismatch, packStepOf } from "./cart.js";
 import { shippingFor } from "./shipping.js";
 
 const cents = x => Math.round(Number(x) * 100);
@@ -49,6 +49,8 @@ export const computeTotals = ({ products, lines, prevLines = null, promo = null,
   for (const p of Object.values(productOf)) {
     const short = prevLines ? editShortfall(p, prevLines, lines) : minShortfall(p, lines);
     if (short > 0) return fail("min_qty", { id: p.id, minQty: Number(p.minQty) });
+    const off = prevLines ? editPackMismatch(p, prevLines, lines) : packMismatch(p, lines);
+    if (off > 0) return fail("pack_step", { id: p.id, packStep: packStepOf(p), qty: off });
   }
 
   let subC = 0;

@@ -135,3 +135,37 @@ test("products without options keep working when variants is an empty array", ()
   assert.deepEqual(r.items[0], { id: "puff", name: "퍼프", price: 20, qty: 2 });
   assert.equal(run({ lines: [{ id: "puff", variant: "A", qty: 1 }] }).code, "unknown_variant");
 });
+
+const box = { nameKo: "덮밥", nameEn: "Bowl", price: 4.5, minQty: 5, packStep: 5, mixMatch: true,
+  tiered: [{ qty: 10, price: 4 }],
+  variants: [{ label: "A", price: 4.5, stock: 20 }, { label: "B", price: 4.5, stock: 20 }, { label: "C", price: 4.5, stock: 20 }] };
+const runBox = o => computeTotals({ products: { box, puff }, deliveryMethod: "buena_park", ...o });
+
+test("pack size: 5, 10 and 15 packs go through, flavors counted together", () => {
+  assert.equal(runBox({ lines: [{ id: "box", variant: "A", qty: 2 }, { id: "box", variant: "B", qty: 3 }] }).subtotal, 22.5);
+  assert.equal(runBox({ lines: [{ id: "box", variant: "A", qty: 4 }, { id: "box", variant: "B", qty: 3 }, { id: "box", variant: "C", qty: 3 }] }).subtotal, 40);
+  assert.equal(runBox({ lines: [{ id: "box", variant: "A", qty: 15 }] }).subtotal, 60);
+});
+
+test("pack size: 7 or 9 packs are refused and the answer names the quantity", () => {
+  assert.deepEqual(runBox({ lines: [{ id: "box", variant: "A", qty: 4 }, { id: "box", variant: "B", qty: 3 }] }), { ok: false, code: "pack_step", detail: { id: "box", packStep: 5, qty: 7 } });
+  assert.equal(runBox({ lines: [{ id: "box", variant: "A", qty: 9 }] }).code, "pack_step");
+  assert.equal(runBox({ lines: [{ id: "box", variant: "A", qty: 11 }] }).code, "pack_step");
+});
+
+test("pack size: below the minimum is still min_qty, and other products are not affected", () => {
+  assert.equal(runBox({ lines: [{ id: "box", variant: "A", qty: 3 }] }).code, "min_qty");
+  assert.equal(runBox({ lines: [{ id: "box", variant: "A", qty: 5 }, { id: "puff", qty: 3 }] }).ok, true);
+});
+
+test("pack size: a product without packStep behaves as before", () => {
+  const free2 = { ...box, packStep: 0, minQty: 0 };
+  assert.equal(computeTotals({ products: { box: free2 }, lines: [{ id: "box", variant: "A", qty: 7 }], deliveryMethod: "buena_park" }).ok, true);
+});
+
+test("pack size: an edit is only checked when it changes that product's quantity", () => {
+  const old = [{ id: "box", variant: "A", qty: 7 }];
+  assert.equal(runBox({ prevLines: old, lines: [...old, { id: "puff", qty: 1 }] }).ok, true);
+  assert.equal(runBox({ prevLines: old, lines: [{ id: "box", variant: "A", qty: 8 }] }).code, "pack_step");
+  assert.equal(runBox({ prevLines: old, lines: [{ id: "box", variant: "A", qty: 10 }] }).ok, true);
+});

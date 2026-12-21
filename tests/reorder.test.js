@@ -45,3 +45,11 @@ test("button shows only after payment was sent, or when cancelled", () => {
   for (const s of ["confirmed", "shipped", "delivered", "cancelled"]) assert.equal(canReorder({ status: s, items }), true);
   assert.equal(canReorder({ status: "delivered", items: [] }), false);
 });
+
+test("a pack-size product that ends up off its pack size gets a pack notice", () => {
+  const box = { id: "k", nameKo: "K", price: 4.5, stock: 0, packStep: 5, mixMatch: true, variants: [{ label: "A", price: 4.5, stock: 7 }, { label: "B", price: 4.5, stock: 20 }] };
+  const go = items => planReorder(items, [box], [], cartLineOf);
+  const cut = go([{ id: "k", qty: 10, variant: "A" }]);
+  assert.deepEqual(cut.notices.map(n => [n.kind, n.step, n.qty]), [["reduced", undefined, 7], ["pack", 5, 7]]);
+  assert.deepEqual(go([{ id: "k", qty: 5, variant: "B" }]).notices, []);
+});

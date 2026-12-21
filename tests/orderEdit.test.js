@@ -55,7 +55,7 @@ test("sameLines ignores order", () => {
 
 test("editFailKind sorts server answers into the messages we have", () => {
   const E = (code, detail) => ({ code, detail });
-  for (const c of ["out_of_stock", "total_changed", "not_editable", "not_cancellable", "needs_review", "network", "rate_limited", "min_qty", "unknown_product"]) assert.equal(editFailKind(E(c)), c);
+  for (const c of ["out_of_stock", "total_changed", "not_editable", "not_cancellable", "needs_review", "network", "rate_limited", "min_qty", "pack_step", "unknown_product"]) assert.equal(editFailKind(E(c)), c);
   assert.equal(editFailKind(E("unknown_variant")), "unknown_product");
   assert.equal(editFailKind(E("not_found")), "not_found");
   assert.equal(editFailKind(E("bad_qty")), "needs_review");
@@ -63,4 +63,18 @@ test("editFailKind sorts server answers into the messages we have", () => {
   assert.equal(editFailKind(E("unpriced_option")), "unknown_product");
   assert.equal(editFailKind(E("whatever")), "generic");
   assert.equal(editFailKind(null), "generic");
+});
+
+test("addOne adds one pack at a time for a pack-size product without options", () => {
+  const box = { id: "k", stock: 12, price: 4, packStep: 5 };
+  const one = addOne([], [box], box, null, []);
+  assert.deepEqual(one.lines, [{ id: "k", qty: 5 }]);
+  const two = addOne(one.lines, [box], box, null, []);
+  assert.deepEqual(two.lines, [{ id: "k", qty: 10 }]);
+  assert.equal(addOne(two.lines, [box], box, null, []).reason, "sold_out", "a third pack is more than the 12 on the shelf");
+});
+
+test("addOne stays one at a time for a pack-size product with options (the total is checked as a whole)", () => {
+  const mix = { id: "m", stock: 0, packStep: 5, mixMatch: true, variants: [{ label: "A", price: 4, stock: 9 }] };
+  assert.deepEqual(addOne([], [mix], mix, mix.variants[0], []).lines, [{ id: "m", qty: 1, variant: "A" }]);
 });

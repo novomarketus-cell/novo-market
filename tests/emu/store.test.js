@@ -457,3 +457,35 @@ test("a line naming an id that is not a valid document path is unknown_product, 
   const r2 = await createOrder(db(), valid({ lines: [{ id: "__x__", qty: 1 }] }), opts());
   assert.equal(r2.code, "unknown_product");
 });
+
+const seedBowl = () => seedProduct("bowl", { price: 4.5, stock: 0, minQty: 5, packStep: 5, mixMatch: true, tiered: [{ qty: 10, price: 4 }], variants: [{ label: "A", price: 4.5, stock: 30 }, { label: "B", price: 4.5, stock: 30 }] });
+const pickup = over => valid({ deliveryMethod: "buena_park", address: "", city: "", state: "", zip: "", ...over });
+
+test("pack size: the server refuses a create that is not a whole pack and takes no stock", async () => {
+  await seedBowl();
+  const odd = await createOrder(db(), pickup({ lines: [{ id: "bowl", variant: "A", qty: 4 }, { id: "bowl", variant: "B", qty: 3 }], expectedTotal: 31.5 }), opts());
+  assert.deepEqual([odd.ok, odd.code, odd.detail], [false, "pack_step", { id: "bowl", packStep: 5, qty: 7 }]);
+  assert.equal(await variantStock("bowl", "A"), 30);
+  assert.equal(await countDocs("orders"), 0);
+  const nine = await createOrder(db(), pickup({ lines: [{ id: "bowl", variant: "A", qty: 9 }], expectedTotal: 40.5 }), opts());
+  assert.equal(nine.code, "pack_step");
+});
+
+test("pack size: 5 and 10 packs are created at the pack prices", async () => {
+  await seedBowl();
+  const five = ok(await createOrder(db(), pickup({ lines: [{ id: "bowl", variant: "A", qty: 2 }, { id: "bowl", variant: "B", qty: 3 }], expectedTotal: 22.5 }), opts({ ip: "198.51.100.8" })));
+  assert.ok(five.token);
+  ok(await createOrder(db(), pickup({ lines: [{ id: "bowl", variant: "A", qty: 10 }], expectedTotal: 40 }), opts({ ip: "198.51.100.9" })));
+});
+
+test("pack size: an edit to 7 is refused and changes nothing; an edit to 10 works", async () => {
+  await seedBowl();
+  const r = ok(await createOrder(db(), pickup({ lines: [{ id: "bowl", variant: "A", qty: 5 }], expectedTotal: 22.5 }), opts()));
+  const before = await orderByToken(r.token);
+  const bad = await customerAction(db(), r.token, "edit", { lines: [{ id: "bowl", variant: "A", qty: 7 }] }, now);
+  assert.equal(bad.code, "pack_step");
+  assert.deepEqual(await orderByToken(r.token), before);
+  const good = ok(await customerAction(db(), r.token, "edit", { lines: [{ id: "bowl", variant: "A", qty: 10 }], expectedTotal: 40 }, now));
+  assert.equal(good.view.total, 40);
+  assert.equal(await variantStock("bowl", "A"), 20);
+});

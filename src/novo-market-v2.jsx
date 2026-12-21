@@ -13,7 +13,7 @@ import EditOrder from "./order-edit";
 import { editFailKind } from "./orderEdit";
 import { productInfo, ageBadge } from "./productInfo";
 import { basePrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty, pickVariant, bundlePrices, isUnpricedOption, hasUnpricedOption, isUnpricedLine } from "./pricing";
-import { minShortfall, productQty, withLineQty, flavorRows, editShortfall, cartLineOf } from "./cart";
+import { minShortfall, packMismatch, packStepOf, lineStep, productQty, withLineQty, flavorRows, editShortfall, cartLineOf } from "./cart";
 import { productPath, productIdFromPath, orderPath, orderTokenFromPath, viewKey, viewFromEntry, planHistory } from "./viewNav";
 import { makeRequestId, keepRequestId, isEmail, createPayload, failKind, checkoutErrors, firstErrorField } from "./orderForm";
 import { salePercent, isSoldOut } from "./badges";
@@ -143,6 +143,9 @@ const T = {
     bundleTitle:"Price by quantity", pickFlavors:"Choose flavors, mix and match", each:"each",
     minNote:(min, short) => `Minimum ${min} (flavors can be mixed). Add ${short} more`,
     minBlock:(name, min) => `${name}: minimum order is ${min}`,
+    packNote:(step, now) => `Please add in sets of ${step} · you have ${now} now`,
+    packBlock:(name, step) => `${name}: sold in sets of ${step}`,
+    ePack:"An item isn't in a full set. Please check your cart.",
     optNotReady:"This option isn't available yet", optSoon:"Not yet", optLineNote:"This option isn't available yet. Remove it to continue",
     optBlock:(name, label) => `${name} (${label}) isn't available yet. Please remove it`,
     cartChanged:"Your cart changed a little. Please check it.",
@@ -264,6 +267,9 @@ const T = {
     bundleTitle:"개수별 가격", pickFlavors:"맛별 수량 · 섞어서 담을 수 있어요", each:"개당",
     minNote:(min, short) => `최소 ${min}개부터 주문할 수 있어요 (맛 섞어도 OK). ${short}개 더 담아 주세요`,
     minBlock:(name, min) => `${name}: 최소 ${min}개부터 주문할 수 있어요`,
+    packNote:(step, now) => `${step}개 단위로 담아 주세요 · 지금 ${now}개`,
+    packBlock:(name, step) => `${name}: ${step}개 단위로만 주문할 수 있어요`,
+    ePack:"묶음 단위가 맞지 않는 상품이 있어요. 장바구니를 확인해 주세요.",
     optNotReady:"준비 중인 옵션이에요", optSoon:"준비 중", optLineNote:"준비 중인 옵션이에요. 삭제하면 계속할 수 있어요",
     optBlock:(name, label) => `${name} (${label}): 준비 중인 옵션이라 주문할 수 없어요. 삭제해 주세요`,
     cartChanged:"장바구니가 일부 바뀌었어요. 확인해 주세요",
@@ -654,8 +660,8 @@ export default function NovoMarket() {
     return [...m.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
   }, [activeProducts]);
 
-  const addToCart = (p, variant) => { if (variant && isUnpricedOption(p, variant)) { setToast(t.optNotReady); return; } const avail = variant ? (variant.stock ?? p.stock) : p.stock; if (avail <= 0) { setToast(t.soldMsg); return; } const cartId = variant ? `${p.id}__${variant.label}` : p.id; setCart(prev => { const ex = prev.find(c => c.id === cartId); if (ex) { if (ex.qty >= avail) return prev; return prev.map(c => c.id === cartId ? { ...c, qty: c.qty + 1 } : c); } return [...prev, cartLineOf(p, variant, 1)]; }); setToast(t.added); };
-  const updQty = (id, d) => setCart(prev => prev.map(c => { if (c.id !== id) return c; const pid = c.productId || id; const product = products.find(p => p.id === pid); let maxQty = product?.stock || 99; if (c.variant && product?.variants) { const v = product.variants.find(v2 => v2.label === c.variant); if (v) maxQty = v.stock ?? maxQty; } return { ...c, qty: Math.max(1, Math.min(c.qty + d, maxQty)) }; }));
+  const addToCart = (p, variant) => { if (variant && isUnpricedOption(p, variant)) { setToast(t.optNotReady); return; } const avail = variant ? (variant.stock ?? p.stock) : p.stock; const st = lineStep(p); if (avail < st) { setToast(t.soldMsg); return; } const cartId = variant ? `${p.id}__${variant.label}` : p.id; setCart(prev => { const ex = prev.find(c => c.id === cartId); if (ex) { if (ex.qty + st > avail) return prev; return prev.map(c => c.id === cartId ? { ...c, qty: c.qty + st } : c); } return [...prev, cartLineOf(p, variant, st)]; }); setToast(t.added); };
+  const updQty = (id, d) => setCart(prev => prev.map(c => { if (c.id !== id) return c; const pid = c.productId || id; const product = products.find(p => p.id === pid); let maxQty = product?.stock || 99; if (c.variant && product?.variants) { const v = product.variants.find(v2 => v2.label === c.variant); if (v) maxQty = v.stock ?? maxQty; } const st = lineStep(product); const top = st > 1 ? Math.max(Math.floor(maxQty / st) * st, st) : maxQty; return { ...c, qty: Math.max(st, Math.min(c.qty + d * st, top)) }; }));
   const rmItem = id => setCart(prev => prev.filter(c => c.id !== id));
 
   // Line unit price from the live product (falls back to the cart snapshot); mixMatch products count all flavors
@@ -678,6 +684,9 @@ export default function NovoMarket() {
   const afterDisc = Math.round((subtotal - disc) * 100) / 100;
   // First cart line whose product is below its minimum quantity (all flavors counted together)
   const shortItem = cart.find(item => minShortfall(prodOf(item), cart) > 0);
+  // First cart line whose product is not a multiple of its pack size (5, 10, ...; all flavors counted together)
+  const packItem = cart.find(item => packMismatch(prodOf(item), cart) > 0);
+  const isFirstOfPack = item => { const pid = item.productId || item.id; return packMismatch(prodOf(item), cart) > 0 && cart.find(c => (c.productId || c.id) === pid) === item; };
   const badItem = cart.find(item => isUnpricedLine(prodOf(item), item)); // option whose price is gone: blocks checkout until removed
   const isFirstOfShort = item => { const pid = item.productId || item.id; return minShortfall(prodOf(item), cart) > 0 && cart.find(c => (c.productId || c.id) === pid) === item; };
   const cartN = cart.reduce((s, c) => s + c.qty, 0);
@@ -716,6 +725,7 @@ export default function NovoMarket() {
       case "too_many_open": return t.eTooMany;
       case "unknown_product": return t.eGone;
       case "min_qty": return t.eMin;
+      case "pack_step": return t.ePack;
       case "bad_email": return t.eEmail;
       case "bad_input": return t.eInput;
       default: return t.eGeneric;
@@ -747,6 +757,8 @@ export default function NovoMarket() {
     if (deliveryMethod === "irvine" && !info.gateCode?.trim()) { setToast(t.eGate); return; }
     const shortDb = products.find(pd => minShortfall(pd, cart) > 0);
     if (shortDb) { setToast(t.minBlock(pName(shortDb), shortDb.minQty)); return; }
+    const packDb = products.find(pd => packMismatch(pd, cart) > 0);
+    if (packDb) { setToast(t.packBlock(pName(packDb), packStepOf(packDb))); return; }
     if (!quote.ok) { setToast(t.eGone); return; }
     setTotalNote(null); setConfirmOpen(true);
   };
@@ -1365,7 +1377,7 @@ export default function NovoMarket() {
     const buyRow = !priced ? askBtn
       : isSoldOut ? <button type="button" disabled style={{ ...BTN, width: "100%", ...BTN_OFF }}>{t.sold}</button>
       : <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          {ic2 && stepper(ic2.qty, () => updQty(cartId, -1), () => updQty(cartId, 1), { decOff: ic2.qty <= 1, labels: [t.dec, t.inc] })}
+          {ic2 && stepper(ic2.qty, () => updQty(cartId, -1), () => updQty(cartId, 1), { decOff: ic2.qty <= lineStep(p), labels: [t.dec, t.inc] })}
           {ic2 ? <button type="button" onClick={() => goPage("cart")} style={{ ...BTN, flex: 1 }}>{t.viewCart}</button>
             : <button type="button" onClick={() => { if (needsVariant) { setToast(t.pickOpt); return; } addToCart(p, sv); }}
                 style={{ ...BTN, flex: 1, display: "flex", justifyContent: needsVariant ? "center" : "space-between", gap: 10, ...(needsVariant ? BTN_OFF : {}) }}>
@@ -1435,7 +1447,10 @@ export default function NovoMarket() {
                 if ((avail ?? 1) <= 0) { setToast(t.soldMsg); return; }
                 const key = sv ? `${p.id}__${sv.label}` : p.id;
                 // mixMatch: other flavors already in the cart count toward the tier
-                const cap = Math.max(1, Math.min(fillQty(p, cart, sv?.label, q), avail || q));
+                const step = packStepOf(p);
+                const capRaw = Math.max(1, Math.min(fillQty(p, cart, sv?.label, q), avail || q));
+                const cap = step ? Math.floor(capRaw / step) * step : capRaw; // pack-size product: whole packs only
+                if (cap < 1) { setToast(t.soldMsg); return; }
                 setCart(prev => {
                   const ex = prev.find(c => c.id === key);
                   if (ex) return prev.map(c => c.id === key ? { ...c, qty: cap } : c);
@@ -1443,7 +1458,10 @@ export default function NovoMarket() {
                 });
                 setToast(`${cap}${t.ea} · ${t.added}`);
               };
-              const cells = [
+              const pack = packStepOf(p);
+              // A pack-size product shows only whole packs: the pack itself, then each tier rounded up to a pack
+              const packQs = pack ? [...new Set([pack, ...p.tiered.map(tier => Math.ceil(Number(tier.qty) / pack) * pack)])].sort((a, b) => a - b) : [];
+              const cells = pack ? packQs.map((q, i) => { const price = unitPriceAt(p, sv?.label, q); const last = i === packQs.length - 1; return { q, price, on: tq >= q && (last || tq < packQs[i + 1]), label: last && packQs.length > 1 ? t.qtyUp(q) : t.qtyN(q), pct: Math.round((1 - price / bp) * 100) }; }) : [
                 { q: 1, price: bp, on: tq > 0 && tq < Number(p.tiered[0].qty), label: t.qty1, pct: 0 },
                 ...p.tiered.map((tier, i) => ({ q: Number(tier.qty), price: Number(tier.price), on: tq >= Number(tier.qty) && (i === p.tiered.length - 1 || tq < Number(p.tiered[i + 1].qty)), label: t.qtyUp(tier.qty), pct: Math.round((1 - Number(tier.price) / bp) * 100) })),
               ];
@@ -1466,7 +1484,7 @@ export default function NovoMarket() {
             })()}
 
             {mix && priced && (() => {
-              const short = minShortfall(p, cart);
+              const short = minShortfall(p, cart); const off = packMismatch(p, cart);
               // Steppers write straight to the cart: 0 removes the flavor's line; going up is capped by the flavor's stock
               const setFlavor = (r, next) => { if (next > r.q && r.variant && isUnpricedOption(p, r.variant)) { setToast(t.optNotReady); return; } const target = next > r.q ? Math.min(next, r.cap) : Math.max(next, 0); setCart(prev => withLineQty(prev, `${p.id}__${r.label}`, target, q => cartLineOf(p, r.variant, q))); };
               return (
@@ -1495,6 +1513,7 @@ export default function NovoMarket() {
                       </div>; })}
                   </div>
                   {short > 0 && <div style={{ ...NOTE, marginTop: 10 }}>{t.minNote(p.minQty, short)}</div>}
+                  {short === 0 && off > 0 && <div style={{ ...NOTE, marginTop: 10, background: C.dangerL, color: C.danger, fontWeight: 600 }}>{t.packNote(packStepOf(p), off)}</div>}
                 </div>
               );
             })()}
@@ -1565,7 +1584,7 @@ export default function NovoMarket() {
   const sideBox = wide ? { ...CARD, padding: 24, position: "sticky", top: 130 } : { marginTop: 18 };
 
   /* ─── Cart ─── */
-  const noteLine = n => { const nm = n.product ? `${pName(n.product)}${n.variant ? ` (${n.variant})` : ""}` : ""; return n.kind === "optionGone" || n.kind === "noPrice" ? t.noteOpt(nm) : n.kind === "soldOut" ? t.noteSold(nm) : n.kind === "reduced" ? t.noteCut(nm, n.qty) : n.kind === "min" ? t.minBlock(pName(n.product), n.min) : null; };
+  const noteLine = n => { const nm = n.product ? `${pName(n.product)}${n.variant ? ` (${n.variant})` : ""}` : ""; return n.kind === "optionGone" || n.kind === "noPrice" ? t.noteOpt(nm) : n.kind === "soldOut" ? t.noteSold(nm) : n.kind === "reduced" ? t.noteCut(nm, n.qty) : n.kind === "min" ? t.minBlock(pName(n.product), n.min) : n.kind === "pack" ? t.packBlock(pName(n.product), n.step) : null; };
   const renderCartNotes = (notes = cartNotes, close = () => setCartNotes([]), head = null) => { // what changed when the cart came back from this device, or what "add again" could not add
     const gone = notes.filter(n => n.kind === "gone").length;
     const rows = [...(gone ? [t.noteGone(gone)] : []), ...notes.map(noteLine).filter(Boolean)];
@@ -1629,13 +1648,14 @@ export default function NovoMarket() {
                         <button type="button" style={{ ...B, color: C.light, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", margin: "-6px -6px 0 0", flexShrink: 0 }} onClick={() => rmItem(item.id)} aria-label={`${nm} ${t.del}`}><Ico size={17}>{I.x}</Ico></button>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8 }}>
-                        {stepper(item.qty, () => updQty(item.id, -1), () => updQty(item.id, 1), { small: true, decOff: item.qty <= 1, incOff: isUnpricedLine(pr, item), labels: [t.dec, t.inc] })}
+                        {stepper(item.qty, () => updQty(item.id, -1), () => updQty(item.id, 1), { small: true, decOff: item.qty <= lineStep(pr), incOff: isUnpricedLine(pr, item), labels: [t.dec, t.inc] })}
                         <span style={{ ...NUM, fontSize: 16 }}>{fmt(lineTotal)}</span>
                       </div>
                     </div>
                   </div>
                   {isUnpricedLine(pr, item) && <div style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600 }}>{nm}{item.variant ? ` (${item.variant})` : ""}: {t.optLineNote}</div>}
                   {isFirstOfShort(item) && <div style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600 }}>{pName(pr)}: {t.minNote(pr.minQty, minShortfall(pr, cart))}</div>}
+                  {isFirstOfPack(item) && !isFirstOfShort(item) && <div style={{ ...NOTE, background: C.dangerL, color: C.danger, fontWeight: 600 }}>{pName(pr)}: {t.packNote(packStepOf(pr), packMismatch(pr, cart))}</div>}
                 </Fragment>; })}
             </div>
           </div>
@@ -1659,8 +1679,8 @@ export default function NovoMarket() {
               </div>
             )}
             {summary}
-            <button type="button" style={{ ...BTN, width: "100%", marginTop: 16, ...(shortItem || badItem ? { background: C.light } : {}) }}
-              onClick={() => { if (badItem) { setToast(t.optBlock(pName(prodOf(badItem)), badItem.variant)); return; } if (shortItem) { const pr = prodOf(shortItem); setToast(t.minBlock(pName(pr), pr.minQty)); return; } setStep(1); window.scrollTo(0, 0); }}>{t.checkout}</button>
+            <button type="button" style={{ ...BTN, width: "100%", marginTop: 16, ...(shortItem || packItem || badItem ? { background: C.light } : {}) }}
+              onClick={() => { if (badItem) { setToast(t.optBlock(pName(prodOf(badItem)), badItem.variant)); return; } if (shortItem) { const pr = prodOf(shortItem); setToast(t.minBlock(pName(pr), pr.minQty)); return; } if (packItem) { const pr = prodOf(packItem); setToast(t.packBlock(pName(pr), packStepOf(pr))); return; } setStep(1); window.scrollTo(0, 0); }}>{t.checkout}</button>
           </div>
         </div>
       )}

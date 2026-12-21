@@ -146,3 +146,12 @@ test("the apt / suite / unit line is remembered with the address, under the same
   assert.equal(unpackInfo(packInfo(info, true)).info.addr2, "APT 204");
   assert.equal(unpackInfo(packInfo({ ...info, addr2: undefined }, true)).info.addr2, ""); // an older save has no addr2: empty
 });
+
+test("restoreCart says once when a pack-size product is not a multiple of its pack size", () => {
+  const box = { id: "pK", nameKo: "덮밥", price: 4.5, stock: 0, minQty: 5, packStep: 5, mixMatch: true, variants: [{ label: "A", price: 4.5, stock: 20 }, { label: "B", price: 4.5, stock: 20 }] };
+  const bad = restoreCart([st("pK", "A", 4), st("pK", "B", 3)], [box], make);
+  assert.equal(bad.lines.length, 2);
+  assert.deepEqual(bad.notices.map(n => [n.kind, n.step, n.qty]), [["pack", 5, 7]]);
+  const ok = restoreCart([st("pK", "A", 4), st("pK", "B", 1)], [box], make);
+  assert.equal(ok.notices.length, 0);
+});

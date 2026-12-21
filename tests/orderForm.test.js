@@ -60,6 +60,7 @@ test("failKind names what to tell the customer", () => {
   assert.equal(failKind(e("bad_input", 400, { field: "email" })), "bad_email");
   assert.equal(failKind(e("bad_input", 400, { field: "zip" })), "bad_input");
   assert.equal(failKind(e("min_qty")), "min_qty");
+  assert.equal(failKind(e("pack_step")), "pack_step");
   for (const c of ["server", "busy", "needs_review", "weird"]) assert.equal(failKind(e(c)), "generic");
   assert.equal(failKind(null), "generic");
 });

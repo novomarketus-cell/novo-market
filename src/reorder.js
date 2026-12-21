@@ -1,7 +1,8 @@
 // "Add these again": turns the lines of a past order into additions to the current cart. Pure functions: no React, no Firebase.
 // Prices are never taken from the old order: the cart prices every line from the live product (lineUnitPrice).
-// Minimum quantity and mix-and-match are left to the cart's own checks.
+// Minimum quantity and mix-and-match are left to the cart's own checks; a pack-size product that ends up off its pack size gets a "pack" notice.
 import { unitPriceAt, isUnpricedOption } from "./pricing.js";
+import { packMismatch, packStepOf } from "./cart.js";
 
 const pidOf = line => line.productId || line.id;
 
@@ -12,7 +13,7 @@ export const canReorder = view => !!view && !view.canEdit && !view.showPayInfo &
 // items: the order's lines ({id, qty, variant?}); products: live products; cart: current cart lines;
 // makeLine(product, variantObjOrNull, qty): builds a cart line.
 // Returns { cart, added, notices }: the new cart, how many order lines were added (fully or partly),
-// notices: { kind, product?, variant?, qty? } with kind gone | optionGone | soldOut | noPrice | reduced (qty = what the cart holds now).
+// notices: { kind, product?, variant?, qty? } with kind gone | optionGone | soldOut | noPrice | reduced (qty = what the cart holds now) | pack (step, qty: the cart's total is not a multiple of the pack size).
 export const planReorder = (items, products, cart, makeLine) => {
   let next = [...(cart || [])];
   const notices = [];
@@ -36,6 +37,14 @@ export const planReorder = (items, products, cart, makeLine) => {
       next = have ? next.map(l => (l.id === key ? { ...l, qty } : l)) : [...next, makeLine(p, v, qty)];
     }
     if (qty < have + want) notices.push({ kind: "reduced", product: p, variant: it.variant || null, qty });
+  }
+  const seen = new Set();
+  for (const l of added > 0 ? next : []) {
+    const p = products.find(x => x.id === pidOf(l));
+    if (!p || seen.has(p.id)) continue;
+    seen.add(p.id);
+    const off = packMismatch(p, next);
+    if (off > 0 && (items || []).some(it => it && it.id === p.id)) notices.push({ kind: "pack", product: p, step: packStepOf(p), qty: off });
   }
   return { cart: next, added, notices };
 };

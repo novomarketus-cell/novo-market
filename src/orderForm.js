@@ -46,7 +46,7 @@ export const keepRequestId = (prev, payload, make = makeRequestId) => {
 // A failed call as the kind of message to show.
 export const failKind = e => {
   const code = e && e.code;
-  if (["out_of_stock", "total_changed", "too_many_open", "rate_limited", "bad_promo", "promo_min_order", "unknown_product", "min_qty", "network", "not_configured"].includes(code)) return code;
+  if (["out_of_stock", "total_changed", "too_many_open", "rate_limited", "bad_promo", "promo_min_order", "unknown_product", "min_qty", "pack_step", "network", "not_configured"].includes(code)) return code;
   if (code === "unknown_variant") return "unknown_product";
   if (code === "bad_input") return e.detail && e.detail.field === "email" ? "bad_email" : "bad_input";
   return "generic";

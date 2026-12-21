@@ -3,6 +3,7 @@
 // (orderApi "edit" via onSave), which prices them and holds or gives back the stock. Theme and small pieces come in as `ui`.
 import { useState, useMemo, useEffect } from "react";
 import { computeTotals } from "./totals";
+import { lineStep } from "./cart";
 import { lineKey, editLinesOf, capOf, setLineQty, addOne, sameLines } from "./orderEdit";
 
 export default function EditOrder({ view, products, catalog, t, lang, ui, saving, error, onSave, onCancelOrder }) {
@@ -39,9 +40,10 @@ export default function EditOrder({ view, products, catalog, t, lang, ui, saving
     return (catalog || []).filter(p => !s || [p.nameKo, p.nameEn, p.brand].filter(Boolean).some(f => String(f).toLowerCase().includes(s)));
   }, [catalog, q]);
 
-  const why = !quote.ok && !empty ? (quote.code === "min_qty" ? t.eMin : quote.code === "promo_min_order" ? t.ePromoMin(fmt(Number(quote.detail && quote.detail.minOrder) || 0)) : t.eGone) : null;
+  const packQty = quote.code === "pack_step" ? quote.detail : null;
+  const why = !quote.ok && !empty ? (quote.code === "min_qty" ? t.eMin : packQty ? t.packNote(packQty.packStep, packQty.qty) : quote.code === "promo_min_order" ? t.ePromoMin(fmt(Number(quote.detail && quote.detail.minOrder) || 0)) : t.eGone) : null;
   const kind = error && error.kind;
-  const errText = kind === "network" ? t.eNetwork : kind === "rate_limited" ? t.eRate : kind === "min_qty" ? t.eMin : kind === "unknown_product" ? t.eGone : kind === "total_changed" ? t.eTotalChanged(fmt(Number(error.detail && error.detail.total) || 0)) : kind === "generic" ? t.eGeneric : null;
+  const errText = kind === "network" ? t.eNetwork : kind === "rate_limited" ? t.eRate : kind === "min_qty" ? t.eMin : kind === "pack_step" ? t.ePack : kind === "unknown_product" ? t.eGone : kind === "total_changed" ? t.eTotalChanged(fmt(Number(error.detail && error.detail.total) || 0)) : kind === "generic" ? t.eGeneric : null;
   const issues = kind === "out_of_stock" ? (error.detail && error.detail.issues) || [] : null;
 
   return (
@@ -49,6 +51,7 @@ export default function EditOrder({ view, products, catalog, t, lang, ui, saving
       <div style={{ ...CARD, padding: "6px 16px" }}>
         {lines.map((l, i) => {
           const cap = capOf(products, l, prev);
+          const st = lineStep(products.find(x => x.id === l.id));
           return (
             <div key={lineKey(l)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "12px 0", borderTop: i ? `1px solid ${C.line}` : "none" }}>
               <div style={{ minWidth: 0 }}>
@@ -56,7 +59,7 @@ export default function EditOrder({ view, products, catalog, t, lang, ui, saving
                 <div style={{ fontSize: 13, color: C.mid, marginTop: 3 }}>{fmt(unit(l))} × {l.qty} = <span style={{ color: C.ink, fontWeight: 600 }}>{fmt(Math.round(unit(l) * l.qty * 100) / 100)}</span></div>
                 {l.qty > cap && <div style={{ fontSize: 12.5, color: C.danger, fontWeight: 600, marginTop: 3 }}>{cap > 0 ? t.stockLeft(cap) : t.outOfStock}</div>}
               </div>
-              {stepper(l.qty, () => change(setLineQty(lines, lineKey(l), l.qty - 1)), () => change(setLineQty(lines, lineKey(l), l.qty + 1)), { small: true, incOff: l.qty >= cap, labels: [t.dec, t.inc] })}
+              {stepper(l.qty, () => change(setLineQty(lines, lineKey(l), l.qty - st)), () => change(setLineQty(lines, lineKey(l), l.qty + st)), { small: true, incOff: l.qty + st > cap, labels: [t.dec, t.inc] })}
             </div>
           );
         })}

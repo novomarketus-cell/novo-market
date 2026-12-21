@@ -13,6 +13,24 @@ export const minShortfall = (product, lines) => {
   return q > 0 && q < min ? min - q : 0;
 };
 
+// Pack size of a product sold only in sets (5, 10, ...): 0 when it has none. 1 is the same as none.
+export const packStepOf = product => { const n = Math.floor(Number(product && product.packStep)); return n > 1 ? n : 0; };
+
+// The product's quantity when it is in the cart but not a multiple of its pack size (every flavor counted together); 0 when fine.
+export const packMismatch = (product, lines) => {
+  const step = packStepOf(product);
+  const q = productQty(product.id, lines);
+  return step > 0 && q > 0 && q % step !== 0 ? q : 0;
+};
+
+// How much one press of a product's stepper changes the quantity: the pack size for a product without options, otherwise 1
+// (with options the customer builds the pack flavor by flavor, and the total is checked as a whole).
+export const lineStep = product => (product && product.variants && product.variants.length ? 0 : packStepOf(product)) || 1;
+
+// Like editShortfall: an order edit is only blocked when it changes that product's quantity.
+export const editPackMismatch = (product, oldLines, newLines) =>
+  productQty(product.id, oldLines) === productQty(product.id, newLines) ? 0 : packMismatch(product, newLines);
+
 // New lines with one line set to qty: removed at 0, updated if present, otherwise appended via make(qty).
 export const withLineQty = (lines, key, qty, make) => {
   if (qty <= 0) return lines.filter(l => l.id !== key);

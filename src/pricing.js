@@ -1,4 +1,5 @@
 // Price helpers shared by the customer page. Pure functions: no React, no Firebase.
+import { packStepOf } from "./cart.js";
 
 export const basePrice = p => {
   if (p.sale && p.salePrice > 0) return p.salePrice;
@@ -52,11 +53,15 @@ export const fillQty = (product, lines, selLabel, tierQ) => {
 };
 
 // Price list by quantity for the detail page: totals from the minimum up to the last tier, then that tier's unit price.
+// A pack-size product (packStep) lists only multiples of its pack size, and its last "N+" chip is the first multiple at or above the last tier.
 export const bundlePrices = product => {
   if (!product.tiered || !product.tiered.length) return [];
-  const last = Math.max(...product.tiered.map(t => Number(t.qty)));
+  const step = packStepOf(product);
+  const lastTier = Math.max(...product.tiered.map(t => Number(t.qty)));
+  const last = step ? Math.ceil(lastTier / step) * step : lastTier;
+  const from = Math.max(Number(product.minQty) || 1, 1);
   const out = [];
-  for (let n = Math.max(Number(product.minQty) || 1, 1); n < last; n++) {
+  for (let n = step ? Math.ceil(from / step) * step : from; n < last; n += step || 1) {
     out.push({ qty: n, total: Math.round(unitPriceAt(product, undefined, n) * 100) * n / 100 });
   }
   out.push({ qty: last, plus: true, unit: unitPriceAt(product, undefined, last) });

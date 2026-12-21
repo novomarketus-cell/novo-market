@@ -2,6 +2,7 @@
 // The price, the stock and the rules are the server's (server/lifecycle.js planCustomer); this only keeps the lines being edited
 // and says how many of a product the customer may ask for, so the buttons stop where the server would refuse.
 import { isUnpricedOption } from "./pricing.js";
+import { lineStep } from "./cart.js";
 
 export const lineKey = l => `${l.id}__${l.variant || ""}`;
 
@@ -21,15 +22,15 @@ export const capOf = (products, line, prevItems) => {
 
 export const setLineQty = (lines, key, qty) => (qty <= 0 ? lines.filter(l => lineKey(l) !== key) : lines.map(l => (lineKey(l) === key ? { ...l, qty } : l)));
 
-// One more of a product (and flavor). reason is "sold_out" (nothing more to give) or "no_price" (an option whose price is gone); the lines then come back unchanged.
+// One more of a product (and flavor): one pack for a pack-size product without options. reason is "sold_out" (nothing more to give) or "no_price" (an option whose price is gone); the lines then come back unchanged.
 export const addOne = (lines, products, product, variant, prevItems) => {
   if (variant && isUnpricedOption(product, variant)) return { lines, reason: "no_price" };
   const line = { id: product.id, qty: 1, ...(variant ? { variant: variant.label } : {}) };
   const key = lineKey(line);
   const have = lines.find(l => lineKey(l) === key);
-  const qty = (have ? have.qty : 0) + 1;
+  const qty = (have ? have.qty : 0) + lineStep(product);
   if (qty > capOf(products, line, prevItems)) return { lines, reason: "sold_out" };
-  return { lines: have ? setLineQty(lines, key, qty) : [...lines, line] };
+  return { lines: have ? setLineQty(lines, key, qty) : [...lines, { ...line, qty }] };
 };
 
 export const sameLines = (a, b) => a.length === b.length && a.every(l => { const o = b.find(x => lineKey(x) === lineKey(l)); return !!o && o.qty === l.qty; });
@@ -37,7 +38,7 @@ export const sameLines = (a, b) => a.length === b.length && a.every(l => { const
 // A failed edit or cancel as the kind of message to show.
 export const editFailKind = e => {
   const code = e && e.code;
-  if (["out_of_stock", "total_changed", "not_editable", "not_cancellable", "needs_review", "network", "rate_limited", "min_qty", "unknown_product", "not_found"].includes(code)) return code;
+  if (["out_of_stock", "total_changed", "not_editable", "not_cancellable", "needs_review", "network", "rate_limited", "min_qty", "pack_step", "unknown_product", "not_found"].includes(code)) return code;
   if (["unknown_variant", "price_zero", "unpriced_option"].includes(code)) return "unknown_product";
   if (code === "bad_qty") return "needs_review";
   return "generic";
