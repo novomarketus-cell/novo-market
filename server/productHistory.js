@@ -6,8 +6,8 @@
 // Stock is not product information: it is never recorded here and never changed, except that an option which did
 // not exist gets its first number (as typed on save, 0 when a removed option is brought back).
 //
-// A record id starts with (1e13 - time), so Firestore's default order by id is newest first: listing one
-// product's records needs no composite index.
+// A record id starts with (1e13 - time), so Firestore's default order by id is newest first. One product's records
+// are read in that order (no composite index) and then sorted by their time.
 import { randomBytes } from "node:crypto";
 import { Timestamp, FieldValue } from "firebase-admin/firestore";
 import { ALLERGENS } from "../src/productInfo.js";
@@ -16,6 +16,7 @@ import { safeId } from "./store.js";
 const CHANGES = "productChanges";
 const DEFAULT_LIMIT = 30;
 const MAX_LIMIT = 100;
+const MAX_PER_PRODUCT = 500; // how many of one product's records are read; by id order, so the newest ones
 const MAX_NUMBER = 100000;
 
 // ---------- the fields the product form may save ----------
@@ -198,13 +199,15 @@ const millis = t => (t && typeof t.toMillis === "function" ? t.toMillis() : null
 export const listProductChanges = async (db, { productId, limit } = {}) => {
   if (productId != null && !safeId(productId)) return badField("productId");
   if (limit != null && (!Number.isInteger(limit) || limit < 1)) return badField("limit");
-  let query = db.collection(CHANGES);
-  if (productId != null) query = query.where("productId", "==", productId);
-  const snap = await query.limit(Math.min(limit ?? DEFAULT_LIMIT, MAX_LIMIT)).get();
+  const count = Math.min(limit ?? DEFAULT_LIMIT, MAX_LIMIT);
+  const all = db.collection(CHANGES);
+  // where + orderBy("at") would need a composite index, so one product's records are sorted here instead.
+  const query = productId == null ? all.orderBy("at", "desc").limit(count) : all.where("productId", "==", productId).limit(MAX_PER_PRODUCT);
+  const snap = await query.get();
   const changes = snap.docs.map(d => {
     const c = d.data();
     return { id: d.id, productId: c.productId, at: millis(c.at), by: c.by, fields: c.fields, revertedAt: millis(c.revertedAt), revertOf: c.revertOf ?? null };
-  });
+  }).sort((a, b) => b.at - a.at).slice(0, count);
   return { ok: true, changes };
 };
 

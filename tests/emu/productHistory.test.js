@@ -185,3 +185,26 @@ test("productHistory: newest first, one product or all, limit 30 by default and 
   for (const bad of [{ limit: 0 }, { limit: "5" }, { limit: 1.5 }, { productId: "a/b" }, { productId: 4 }])
     assert.equal((await admin({ action: "productHistory", ...bad })).status, 400, JSON.stringify(bad));
 });
+
+test("productHistory: past the limit, still the newest by time, for all and for one product", async () => {
+  // 40 puff and 5 bowl records, saved in an order that is not their time order
+  const times = Array.from({ length: 45 }, (_, i) => T0 + 5_000_000 + ((i * 17) % 45) * 1000);
+  for (let i = 0; i < 45; i++) {
+    const [productId, patch] = i % 9 === 0 ? ["bowl", { price: 5 + i }] : ["puff", { price: 100 + i }];
+    assert.equal((await call(handler, { action: "productSave", productId, patch }, adminToken, times[i])).status, 200);
+  }
+  const newest = list => [...list].sort((a, b) => b - a);
+  const puff = newest(times.filter((_, i) => i % 9 !== 0));
+  assert.deepEqual((await history()).map(c => c.at), newest(times).slice(0, 30));
+  assert.deepEqual((await history({ limit: 100 })).map(c => c.at), newest(times));
+  assert.deepEqual((await history({ productId: "puff" })).map(c => c.at), puff.slice(0, 30));
+  assert.deepEqual((await history({ productId: "puff", limit: 3 })).map(c => c.at), puff.slice(0, 3));
+  assert.equal((await history({ productId: "bowl" })).length, 5);
+});
+
+test("productHistory: the order comes from the record's time, not from its id", async () => {
+  for (const [id, ms] of [["a-old", T0 + 1000], ["b-new", T0 + 3000], ["c-mid", T0 + 2000]])
+    await db().doc(`productChanges/${id}`).set({ productId: "puff", at: new Date(ms), by: "x", fields: {}, absent: [], revertedAt: null, revertOf: null });
+  for (const body of [{}, { productId: "puff" }])
+    assert.deepEqual((await history(body)).map(c => c.id), ["b-new", "c-mid", "a-old"], JSON.stringify(body));
+});
