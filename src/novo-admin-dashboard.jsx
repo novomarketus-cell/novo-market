@@ -22,7 +22,7 @@ import StockView from "./admin/StockView";
 import MoreView from "./admin/MoreView";
 import ProductQuickEdit from "./admin/ProductQuickEdit";
 import ProductHistory from "./admin/ProductHistory";
-import { prepTargets, infoPatch } from "./admin/productEdit";
+import { prepTargets, infoPatch, shapeStockDelta } from "./admin/productEdit";
 import { ConfirmSheet, MessageSheet, useWide } from "./admin/ui";
 import { salesSummary, laDay, nextStep, money, noticeAllowed, canDeleteProduct } from "./admin/adminLogic";
 import { errKo, skipReasonKo, toMs, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
@@ -198,9 +198,10 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
       if (editPid) {
         const patch = infoPatch(formInfo(initialData), data);
         if (Object.keys(patch).length) await adminProductSave(editPid, patch);
-        if (!sameShape) {
-          try { await updateProduct(editPid, { stock: writeStock }); }
-          catch (err) { if (Object.keys(patch).length) throw new Error("정보는 저장됐지만 재고는 저장하지 못했습니다. " + (err && err.message || "")); throw err; }
+        // Options turned on or off: the product's own stock moves by the usual stock action.
+        if (!sameShape && live) {
+          const delta = shapeStockDelta({ removed: !hasV, typed: typedStock, initial: Number(initialData.stock)||0, live: Number(live.stock)||0 });
+          if (delta) deltas.push({ productId, variant: null, delta });
         }
       } else await addProduct({id:productId,...data});
       const stockFails = [];
@@ -713,7 +714,7 @@ function AdminDashboard({onLogout}) {
       {!wide&&<nav aria-label="메인 메뉴" style={{position:"fixed",left:0,right:0,bottom:0,zIndex:1000,display:"grid",gridTemplateColumns:"repeat(5,1fr)",background:"#FFF",borderTop:`1px solid ${C.border}`,paddingBottom:"env(safe-area-inset-bottom)"}}>{PHONE_TABS.map(t=>{const on=tab===t.k||(t.k==="more"&&(tab==="categories"||tab==="promos"));return <button key={t.k} onClick={()=>{if(t.k==="orders"&&tab!=="orders")setOSub("list");setTab(t.k);}} aria-current={on?"page":undefined} style={{position:"relative",background:"none",border:"none",minHeight:56,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:2,fontSize:11,fontWeight:600,color:on?C.primary:C.tLight,cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>{on&&<span style={{position:"absolute",top:0,left:"22%",right:"22%",height:3,background:C.primary,borderRadius:"0 0 3px 3px"}}/>}<span style={{fontSize:20,lineHeight:1}}>{t.i}</span>{t.l}{t.k==="today"&&submittedCount>0&&<span style={{position:"absolute",top:5,left:"calc(50% + 6px)",minWidth:18,height:18,borderRadius:9,background:C.danger,color:"#FFF",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 5px"}}>{submittedCount}</span>}</button>;})}</nav>}
       {ask&&<ConfirmSheet ask={ask} onClose={()=>setAsk(null)} wide={wide}/>}
       {msg&&<MessageSheet order={orders.find(x=>x._docId===msg.o._docId)||msg.o} kind={msg.kind} now={now} wide={wide} onClose={()=>setMsg(null)} send={args=>adminSendNotice(msg.o._docId,args)}/>}
-      {undo&&<div role="status" style={{position:"fixed",left:"50%",transform:"translateX(-50%)",bottom:wide?24:76,maxWidth:"min(420px,calc(100vw - 24px))",width:"max-content",background:"#2C3E50",color:"#FFF",padding:"6px 8px 6px 16px",borderRadius:12,fontSize:13,fontWeight:600,zIndex:2000,boxShadow:"0 4px 20px rgba(0,0,0,.25)",display:"flex",alignItems:"center",gap:10}}><span>{undo.text}</span><button onClick={()=>{const f=undo.fn;setUndo(null);f();}} style={{minHeight:44,padding:"0 14px",background:"none",border:"1px solid rgba(255,255,255,.5)",borderRadius:8,color:"#FFF",fontWeight:700,fontFamily:"inherit",cursor:"pointer"}}>되돌리기</button></div>}
+      {undo&&<div role="status" style={{position:"fixed",left:"50%",transform:"translateX(-50%)",bottom:wide?24:76,maxWidth:"min(420px,calc(100vw - 24px))",width:"max-content",background:"#2C3E50",color:"#FFF",padding:"6px 8px 6px 16px",borderRadius:12,fontSize:13,fontWeight:600,zIndex:2000,boxShadow:"0 4px 20px rgba(0,0,0,.25)",display:"flex",alignItems:"center",gap:10}}><span>{undo.text}</span><button onClick={()=>{const f=undo.fn;setUndo(null);f();}} style={{minHeight:44,padding:"0 14px",background:"none",border:"1px solid rgba(255,255,255,.5)",borderRadius:8,color:"#FFF",fontWeight:700,fontFamily:"inherit",cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}}>되돌리기</button></div>}
     </div>
   );
 }

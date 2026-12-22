@@ -2,6 +2,7 @@
 // (productSave), how history values read in Korean, and which orders a bulk "start preparing" touches.
 import { allergenNames } from "../productInfo.js";
 import { money } from "./adminLogic.js";
+import { errKo } from "../adminOrders.js";
 
 // Product fields saved through productSave so that they get a history entry: everything the form saves except stock
 // (the same list the server accepts, server/productHistory.js). Value = what a missing field means.
@@ -96,6 +97,27 @@ export function formatValue(field, v, nameById) {
 export const changeLines = (fields, nameById) => Object.entries(fields || {}).map(([field, x]) => ({
   field, label: FIELD_KO[field] || field, before: formatValue(field, x && x.before, nameById), after: formatValue(field, x && x.after, nameById),
 }));
+
+// What the owner should know before an undo: the server brings removed (or renamed) options back with 0 stock, and
+// undoing "options turned on" can show the product's old stock number again.
+export function revertWarnings(fields) {
+  const v = fields && fields.variants;
+  if (!v) return [];
+  const before = Array.isArray(v.before) ? v.before : [], after = Array.isArray(v.after) ? v.after : [];
+  const back = before.map(o => o.label).filter(l => !after.some(o => o.label === l));
+  const out = [];
+  if (back.length) out.push(`다시 생기는 옵션(${back.join(", ")})의 재고는 0으로 돌아와요. 되돌린 뒤 재고를 넣어 주세요.`);
+  if (!before.length && after.length) out.push("옵션이 없어지면 상품 재고가 예전 숫자로 보일 수 있어요. 되돌린 뒤 재고를 확인해 주세요.");
+  return out;
+}
+export function revertErrorText(e) {
+  const fields = e && e.code === "changed_since" && e.detail && Array.isArray(e.detail.fields) ? e.detail.fields : [];
+  return errKo(e) + (fields.length ? ` (바뀐 항목: ${fields.map(f => FIELD_KO[f] || f).join(", ")})` : "");
+}
+
+// The product form turned options on or off: how much the product's own stock has to move (by the stock action, productSave
+// never writes it). Removed: the typed number is what the owner wants. Added: only when the owner changed the box.
+export const shapeStockDelta = ({ removed, typed, initial, live }) => (removed || typed !== initial ? typed - live : 0);
 
 // ---- Bulk "start preparing": only confirmed orders can start; the others are counted as skipped ----
 export function prepTargets(orders, ids) {

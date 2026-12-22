@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { quickEdit, infoPatch, INFO_FIELDS, changeLines, formatValue, hasOptions, prepTargets } from "../src/admin/productEdit.js";
+import { quickEdit, infoPatch, INFO_FIELDS, revertWarnings, revertErrorText, shapeStockDelta, changeLines, formatValue, hasOptions, prepTargets } from "../src/admin/productEdit.js";
 
 const p = { id: "p1", nameKo: "소고기가루", price: 14, sale: false, salePrice: 0, active: true, stock: 5 };
 
@@ -90,4 +90,23 @@ test("prepTargets: only confirmed orders start preparing", () => {
   const r = prepTargets(os, ["a", "b"]);
   assert.deepEqual(r.go.map(o => o._docId), ["a"]);
   assert.equal(r.skip, 1);
+});
+
+test("undo warns when options come back with 0 stock", () => {
+  const removed = { variants: { before: [{ label: "S", price: 1 }, { label: "M", price: 1 }], after: [{ label: "S", price: 1 }] } };
+  assert.match(revertWarnings(removed)[0], /M.*0으로/);
+  assert.match(revertWarnings({ variants: { before: null, after: [{ label: "S", price: 1 }] } })[0], /상품 재고/);
+  assert.deepEqual(revertWarnings({ price: { before: 1, after: 2 } }), []);
+  assert.deepEqual(revertWarnings({ variants: { before: [{ label: "S", price: 1 }], after: [{ label: "S", price: 2 }] } }), []);
+});
+
+test("changed_since names the fields that moved", () => {
+  assert.equal(revertErrorText({ code: "changed_since", detail: { fields: ["price", "descKo"] } }), "그 사이 다른 변경이 있어 되돌릴 수 없어요 (바뀐 항목: 가격, 설명(한국어))");
+  assert.equal(revertErrorText({ code: "already_reverted" }), "이미 되돌린 변경이에요");
+});
+
+test("stock to move after options are turned on or off", () => {
+  assert.equal(shapeStockDelta({ removed: true, typed: 7, initial: 4, live: 2 }), 5);
+  assert.equal(shapeStockDelta({ removed: false, typed: 4, initial: 4, live: 2 }), 0);
+  assert.equal(shapeStockDelta({ removed: false, typed: 9, initial: 4, live: 2 }), 7);
 });

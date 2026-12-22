@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { C, BTN44, GHOST44 } from "./theme";
-import { changeLines } from "./productEdit";
+import { changeLines, revertWarnings, revertErrorText } from "./productEdit";
 import { fmtOrderAt } from "./adminLogic";
 import { errKo } from "../adminOrders";
 
@@ -30,11 +30,12 @@ export default function ProductHistory({ productId, products, onBack, ask, load,
     // Undo puts the "before" value back, so the lines read from the changed value to the old one.
     const back = changeLines(c.fields, nameById).map(r => ({ ...r, before: r.after, after: r.before }));
     ask({
-      title: "이 변경을 되돌릴까요?", body: `${name} — 아래처럼 바뀌어요.`, big: <Lines rows={back} />, ok: "네, 되돌리기", cancel: "그만두기", color: "#B7791F",
+      title: "이 변경을 되돌릴까요?", body: `${name} — 아래처럼 바뀌어요.`,
+      big: <><Lines rows={back} />{revertWarnings(c.fields).map(w => <div key={w} style={{ marginTop: 8, fontSize: 13, fontWeight: 700, color: "#8A5300", lineHeight: 1.5 }}>⚠️ {w}</div>)}</>, ok: "네, 되돌리기", cancel: "그만두기", color: "#B7791F",
       onOk: async () => {
         setNote(null);
         try { await revert(c.id); setNote({ text: `${name}: 되돌렸어요` }); }
-        catch (e) { setNote({ bad: true, text: `${name}: 되돌리지 못했어요. ${errKo(e)}` }); }
+        catch (e) { setNote({ bad: true, text: `${name}: 되돌리지 못했어요. ${revertErrorText(e)}` }); }
         await refresh();
       },
     });
