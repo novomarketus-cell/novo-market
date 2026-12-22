@@ -739,3 +739,20 @@ test("a reissued link: the order mail counts as sent only if it went out after t
   const r = planAdmin(order(), "reissueLink", { token: "n".repeat(43) }, products(), now);
   assert.equal(r.patch.linkReissuedAt, now);
 });
+
+test("admin cancel with expectStatus: refused with changed_since when the order moved on; without it as before", () => {
+  const paid = order({ status: "payment_submitted" });
+  const r = planAdmin(paid, "cancel", { expectStatus: "pending_payment" }, products(), now);
+  assert.deepEqual(r, { ok: false, code: "changed_since" }); // no patch, no stock writes
+  // same answer when the order is already cancelled
+  assert.equal(planAdmin(order({ status: "cancelled", stockDeducted: false }), "cancel", { expectStatus: "pending_payment" }, products(), now).code, "changed_since");
+  for (const status of ["pending_payment", "payment_submitted", "confirmed"]) {
+    const same = planAdmin(order({ status }), "cancel", { expectStatus: status }, products(), now);
+    assert.equal(same.ok, true, status);
+    assert.equal(same.patch.status, "cancelled");
+  }
+  assert.equal(planAdmin(paid, "cancel", {}, products(), now).ok, true);
+  assert.equal(planAdmin(paid, "cancel", undefined, products(), now).ok, true);
+  // other actions do not look at it
+  assert.equal(planAdmin(paid, "confirm", { expectStatus: "pending_payment" }, products(), now).ok, true);
+});

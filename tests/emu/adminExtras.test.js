@@ -282,3 +282,49 @@ test("an order edited or cancelled by its customer keeps the owner's note, notic
   assert.equal(o.adminNote, "keep me");
   assert.equal(o.notices.length, 1);
 });
+
+// The owner's screen showed the order as unpaid; the customer's I Paid lands before (or with) the cancel.
+const openUnpaid = async name => {
+  const c = await customer({ action: "create", ...valid({ name, email: `${name.replace(/\W/g, "")}@race.example.test` }) });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  return { token: c.body.token, id: (await orderByToken(c.body.token)).id };
+};
+const puffStock = async () => (await db().doc("products/puff").get()).data().stock;
+const cancelSeenUnpaid = id => admin({ action: "order", orderId: id, orderAction: "cancel", payload: { expectStatus: "pending_payment" } });
+
+test("cancel asked on an unpaid order is refused after I Paid: status and stock stay", async () => {
+  const o = await openUnpaid("Paid First");
+  assert.equal((await customer({ action: "paid", token: o.token, paymentMethod: "zelle" })).status, 200);
+  const stock = await puffStock();
+  const before = (await events(o.id)).length;
+  assert.deepEqual(await cancelSeenUnpaid(o.id), { status: 409, body: { error: "changed_since" } });
+  const doc = await orderDoc(o.id);
+  assert.equal(doc.status, "payment_submitted");
+  assert.equal(doc.stockDeducted, true);
+  assert.equal(await puffStock(), stock);
+  assert.equal((await events(o.id)).length, before);
+});
+
+test("cancel and I Paid at the same moment: a payment that was accepted is never cancelled", async () => {
+  for (let i = 0; i < 6; i++) {
+    const free = await puffStock();
+    const o = await openUnpaid(`Race ${i}`);
+    const stock = await puffStock();
+    assert.ok(stock < free, "the order holds stock");
+    const calls = [() => customer({ action: "paid", token: o.token, paymentMethod: "venmo" }), () => cancelSeenUnpaid(o.id)];
+    if (i % 2) calls.reverse();
+    const results = await Promise.all(calls.map(f => f()));
+    const [paid, cancel] = i % 2 ? [results[1], results[0]] : results;
+    const doc = await orderDoc(o.id);
+    if (paid.status === 200) {
+      assert.equal(cancel.status, 409, JSON.stringify(cancel));
+      assert.equal(doc.status, "payment_submitted");
+      assert.equal(doc.stockDeducted, true);
+      assert.equal(await puffStock(), stock);
+    } else {
+      assert.equal(cancel.status, 200, JSON.stringify(paid));
+      assert.equal(doc.status, "cancelled");
+      assert.equal(await puffStock(), free);
+    }
+  }
+});

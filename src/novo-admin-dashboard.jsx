@@ -440,12 +440,14 @@ function AdminDashboard({onLogout}) {
   const archiveProduct=async(pr,archived)=>{try{await adminProductSave(pr.id,archived?{archived:true,active:false}:{archived:false});showUndo(archived?`"${pName(pr)}" 보관함으로 옮겼어요 (손님 화면에서 숨겨졌어요)`:`"${pName(pr)}" 복원했어요. 판매하려면 ‘수정’에서 판매 중으로 켜 주세요`,()=>archiveProduct(pr,!archived));}catch(e){noti(`상품 ${archived?"보관":"복원"} 실패 — 바뀌지 않았습니다. ${errKo(e)}`,true);}};
   const askDeleteProduct=pr=>{if(!canDeleteProduct(pr,orders)){noti("주문 이력이 있는 상품은 삭제할 수 없어요. 보관만 가능해요",true);return;}setAsk({title:"상품을 삭제할까요?",body:`“${pName(pr)}” — 주문 이력이 없는 보관 상품이라 삭제할 수 있어요. 되돌릴 수 없어요.`,ok:"네, 삭제",cancel:"그만두기",danger:true,onOk:async()=>{try{await deleteProduct(pr.id);noti("상품을 삭제했어요");}catch(e){noti(`상품 삭제 실패 — 삭제되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}}});};
   // Every order change goes to the server (it checks the status, moves the stock and writes the history). Returns true when it went through.
-  const runOrder=async(o,orderAction,payload)=>{try{await adminApi("order",{orderId:o._docId,orderAction,...(payload?{payload}:{})});return {ok:true};}catch(e){return {ok:false,error:e};}};
+  // A cancel also sends the status this screen showed, so the server can refuse when the order has moved on.
+  const runOrder=async(o,orderAction,payload)=>{try{const p=orderAction==="cancel"?{...payload,expectStatus:o.status}:payload;await adminApi("order",{orderId:o._docId,orderAction,...(p?{payload:p}:{})});return {ok:true};}catch(e){return {ok:false,error:e};}};
   const handleOrderAction=async(o,orderAction,label,payload)=>{
     if(busyIds.current[o._docId])return;busyIds.current[o._docId]=true;
     try{
       if(orderAction==="ship"&&trackingTimers.current[o._docId]){clearTimeout(trackingTimers.current[o._docId]);delete trackingTimers.current[o._docId];}
       const r=await runOrder(o,orderAction,payload);
+      if(!r.ok&&orderAction==="cancel"&&r.error?.code==="changed_since"){noti(`${o.orderNum||"주문"}: 그 사이 주문이 바뀌어 취소하지 않았어요. 입금 알림이 왔는지 주문을 확인해 주세요.`,true);return false;}
       if(!r.ok){noti(`${o.orderNum||"주문"} 처리 실패 — 변경되지 않았습니다. ${errKo(r.error)}`,true);return false;}
       const held=o.stockDeducted===true;
       const note=orderAction==="cancel"?(held?" · 재고 되돌림":" · 재고는 원래 잡혀 있지 않았어요"):orderAction==="confirm"&&o.stockDeducted===false?" · 재고를 새로 잡음":orderAction==="revive"?" · 재고를 다시 잡음":"";
@@ -506,7 +508,7 @@ function AdminDashboard({onLogout}) {
     setBulkBusy(true);const res={ok:[],fail:[],dropped:[]};
     for(const o of list){
       // Checked right before each one: a customer may have announced the money since the question.
-      if(!stillOverdue(ordersRef.current,o,Date.now())){res.dropped.push(o.orderNum);continue;}if(busyIds.current[o._docId]){res.fail.push(`${o.orderNum} (다른 처리 중)`);continue;}busyIds.current[o._docId]=true;try{const r=await runOrder(o,"cancel");if(r.ok)res.ok.push(o.orderNum);else res.fail.push(`${o.orderNum} (${errKo(r.error)})`);}finally{delete busyIds.current[o._docId];}}
+      if(!stillOverdue(ordersRef.current,o,Date.now())){res.dropped.push(o.orderNum);continue;}if(busyIds.current[o._docId]){res.fail.push(`${o.orderNum} (다른 처리 중)`);continue;}busyIds.current[o._docId]=true;try{const r=await runOrder(o,"cancel");if(r.ok)res.ok.push(o.orderNum);else if(r.error?.code==="changed_since")res.dropped.push(o.orderNum);else res.fail.push(`${o.orderNum} (${errKo(r.error)})`);}finally{delete busyIds.current[o._docId];}}
     setBulkBusy(false);setSelOver({});setBulkRes(res);
   };
   const copyLink=async o=>{const url=`${window.location.origin}/o/${o.token}`;try{await navigator.clipboard.writeText(url);noti("링크를 복사했어요 — 주문에 적힌 연락처로만 보내세요");}catch{window.prompt("아래 링크를 복사하세요 (주문에 적힌 연락처로만 보내세요)",url);}};

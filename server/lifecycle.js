@@ -277,6 +277,9 @@ const FROM = {
 export const planAdmin = (order, action, payload, products, now) => {
   const p = payload || {};
   if (!Object.prototype.hasOwnProperty.call(FROM, action)) return fail("bad_action");
+  // A cancel says which status the owner's screen showed: if the order has moved on (the customer pressed
+  // I Paid meanwhile), nothing is written. Without expectStatus it behaves as before.
+  if (action === "cancel" && p.expectStatus !== undefined && p.expectStatus !== order.status) return fail("changed_since");
   if (FROM[action] && !FROM[action].includes(order.status)) return fail("bad_transition");
   const stamp = { updatedAt: now };
   const h = held(order);
