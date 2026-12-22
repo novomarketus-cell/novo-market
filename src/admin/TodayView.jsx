@@ -49,9 +49,11 @@ export default function TodayView({ orders, products, now, sales, go }) {
     </div>
     <button onClick={() => go({ sub: "pack", tab: "ship" })} style={{ ...card, display: "flex", alignItems: "center", gap: 10, width: "100%", minHeight: 52, padding: "0 14px", fontWeight: 600, fontSize: 14, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}><span>🧾</span>포장 목록 보기<span style={{ marginLeft: "auto", color: C.tLight, fontWeight: 500 }}>{ship}건 →</span></button>
     <div style={{ fontSize: 12, fontWeight: 700, color: C.tLight, margin: "18px 2px 8px" }}>매출 (미국 서부 시간 기준)</div>
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 10 }}>
       <div style={{ ...card, padding: 14 }}><div style={{ fontSize: 12, color: C.tLight, fontWeight: 600 }}>오늘 · 주문 {sales.todayOrders}건</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>${sales.todayRev.toFixed(0)}</div></div>
-      <div style={{ ...card, padding: 14 }}><div style={{ fontSize: 12, color: C.tLight, fontWeight: 600 }}>최근 7일</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>${sales.weekRev.toFixed(0)}</div></div>
+      <div style={{ ...card, padding: 14 }}><div style={{ fontSize: 12, color: C.tLight, fontWeight: 600 }}>최근 7일 · 주문 {sales.weekOrders}건</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>${sales.weekRev.toFixed(0)}</div></div>
+      <div style={{ ...card, padding: 14 }}><div style={{ fontSize: 12, color: C.tLight, fontWeight: 600 }}>이번 달 · 주문 {sales.monthOrders}건</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>${sales.monthRev.toFixed(0)}</div></div>
     </div>
+    <div style={{ fontSize: 11, color: C.tLight, margin: "6px 2px 0" }}>매출은 결제 확인을 기다리는 주문부터 포함하고, 입금 전·취소 주문은 빼요.</div>
   </div>;
 }

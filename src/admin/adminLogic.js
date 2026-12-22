@@ -27,19 +27,22 @@ export function fmtOrderAt(createdAt, now) {
 // Sales for the small cards on the today screen. Same rule as before (not cancelled, not unpaid), but by the shop's own calendar day.
 // week = today and the six days before it.
 export function salesSummary(orders, now) {
-  const today = laDay(now), weekFrom = laDay(now - 6 * 24 * HOUR);
-  let todayOrders = 0, todayRev = 0, weekRev = 0;
+  const today = laDay(now), weekFrom = laDay(now - 6 * 24 * HOUR), month = today.slice(0, 7);
+  let todayOrders = 0, todayRev = 0, weekOrders = 0, weekRev = 0, monthOrders = 0, monthRev = 0;
   for (const o of orders || []) {
     if (!o || o.status === "cancelled") continue;
     const ms = toMs(o.createdAt);
     if (ms == null) continue;
     const day = laDay(ms), total = Number(o.total) || 0;
     if (day === today) todayOrders++;
+    if (day >= weekFrom && day <= today) weekOrders++;
+    if (day.slice(0, 7) === month && day <= today) monthOrders++;
     if (o.status === "pending_payment") continue;
     if (day === today) todayRev += total;
     if (day >= weekFrom && day <= today) weekRev += total;
+    if (day.slice(0, 7) === month && day <= today) monthRev += total;
   }
-  return { todayOrders, todayRev, weekRev };
+  return { todayOrders, todayRev, weekOrders, weekRev, monthOrders, monthRev };
 }
 
 // "ship" = parcel (delivery); everything else is handed over in person (Buena Park pickup, Irvine drop-off).
@@ -71,8 +74,12 @@ export const TABS = [
   { k: "done", l: "완료/취소" },
   { k: "paylate", l: "입금 기한 지남", warn: true },
   { k: "shiplate", l: "발송 지연", warn: true },
+  { k: "arch", l: "🗂 보관함" },
 ];
+export const isArchived = o => !!(o && o.archived);
 export const inTab = (o, tab, now) => {
+  if (tab === "arch") return isArchived(o);
+  if (isArchived(o)) return false; // archived orders only show in the archive tab (and in search)
   switch (tab) {
     case "submitted": return o.status === "payment_submitted";
     case "ship": return isShip(o) && isCookingStatus(o);
@@ -181,3 +188,31 @@ export function noticeText(o, kind, reason, lang) {
   if (reason === "other") return head + (en ? "(write the reason here)" : "(여기에 사유를 적어 주세요)") + tail;
   return head + (en ? "We are getting your order ready." : "지금 준비하고 있어요.") + tail;
 }
+
+// ---- Notices (pay / ship) sent by email or recorded as copied; order.notices = [{ kind, method, at }] ----
+export const noticesOf = (o, kind) => (Array.isArray(o && o.notices) ? o.notices : []).filter(n => n && n.kind === kind && (n.method === "email" || n.method === "copy")).sort((a, b) => (toMs(a.at) || 0) - (toMs(b.at) || 0));
+export const lastNotice = (o, kind) => { const l = noticesOf(o, kind); return l.length ? l[l.length - 1] : null; };
+export const NOTICE_NAME = { pay: "입금 안내", ship: "발송 안내" };
+export const METHOD_NAME = { email: "이메일", copy: "문구 복사" };
+// The server only accepts a pay notice while the order is unpaid and a ship notice while it is confirmed or being prepared.
+export const noticeAllowed = (o, kind) => !!o && (kind === "pay" ? o.status === "pending_payment" : kind === "ship" ? isCookingStatus(o) : false);
+export const hasAnyNotice = o => noticesOf(o, "pay").length + noticesOf(o, "ship").length > 0;
+// "12/21(월) 오후 2:22" or "" for the record line.
+export const noticeLine = (n, now) => `${NOTICE_NAME[n.kind]} 보냄 · ${fmtOrderAt(n.at, now) || "시각 모름"} · ${METHOD_NAME[n.method]}`;
+
+// ---- Archive and delete ----
+// Archiving is only for finished orders (delivered / cancelled). Taking one out of the archive works in any state.
+export const canArchive = o => !!o && !o.archived && (o.status === "delivered" || o.status === "cancelled");
+// Delete only an order that was cancelled before any payment (paymentStatus "unpaid", no sender name). Old orders without paymentStatus stay archive-only. The server checks it again.
+export const canDeleteOrder = o => !!o && o.status === "cancelled" && o.paymentStatus === "unpaid" && !o.senderName;
+export const noteOf = o => String((o && o.adminNote) || "");
+export const NOTE_MAX = 500;
+
+// ---- Products: archived products are hidden from the normal list; only products that no order ever mentioned can be deleted ----
+export const isArchivedProduct = p => !!(p && p.archived);
+export function productsWithOrders(orders) {
+  const ids = new Set();
+  for (const o of orders || []) for (const it of Array.isArray(o && o.items) ? o.items : []) if (it && it.id != null) ids.add(String(it.id));
+  return ids;
+}
+export const canDeleteProduct = (p, orders) => !!p && !productsWithOrders(orders).has(String(p.id));

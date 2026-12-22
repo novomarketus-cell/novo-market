@@ -45,3 +45,11 @@ export const adminApi = async (action, payload = {}) => {
   if (!token) throw new ApiError("unauthorized", 401);
   return post("/api/admin", { ...payload, action }, token);
 };
+
+// Admin order helpers (same server route, same error style: ApiError with .code).
+export const adminSetNote = (orderId, note) => adminApi("note", { orderId, note });
+// kind: "pay" | "ship"; method: "email" (the server sends body) | "copy" (only records that the owner sent it another way)
+export const adminSendNotice = (orderId, { kind, method, body }) => adminApi("notice", { orderId, kind, method, ...(method === "email" ? { body } : {}) });
+export const adminArchiveOrder = (orderId, archived) => adminApi("archive", { orderId, archived: !!archived });
+export const adminDeleteOrder = orderId => adminApi("deleteOrder", { orderId });
+export const adminTestMail = () => adminApi("testMail");

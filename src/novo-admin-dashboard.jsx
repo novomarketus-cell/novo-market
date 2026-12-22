@@ -9,7 +9,7 @@ import {
   loginAdmin, logoutAdmin, subscribeAuth, getAdminClaims, getAdminIdToken,
 } from "./firebase";
 import { adminGate, loginErrorMessage } from "./adminGate";
-import { adminApi, setAdminTokenSource } from "./api";
+import { adminApi, setAdminTokenSource, adminSetNote, adminSendNotice, adminArchiveOrder, adminDeleteOrder, adminTestMail } from "./api";
 import FramedImg from "./FramedImg";
 import { frameOf, frameFields, dragFrame, isDefaultFrame, resetFrame } from "./photoFrame";
 import { csvCell, csvRow, shippingCsv } from "./csv";
@@ -21,7 +21,7 @@ import { OrdersList, PackView, BulkShipView } from "./admin/OrdersView";
 import StockView from "./admin/StockView";
 import MoreView from "./admin/MoreView";
 import { ConfirmSheet, MessageSheet, useWide } from "./admin/ui";
-import { salesSummary, laDay, nextStep, money } from "./admin/adminLogic";
+import { salesSummary, laDay, nextStep, money, noticeAllowed, canDeleteProduct } from "./admin/adminLogic";
 import { errKo, skipReasonKo, toMs, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
 
 // MODULE-LEVEL CONSTANTS (never re-created)
@@ -279,7 +279,7 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
   );
 }
 
-const EVENT_KO = { create: "주문 접수", paid: "손님이 송금했다고 알림", edit: "손님이 주문 수정", cancel: "취소", confirm: "결제 확인", notFound: "입금 못 찾음", revert: "되돌리기", prepare: "준비 시작", ship: "발송", deliver: "배송 완료", setTracking: "송장 번호 저장", revive: "주문 되살리기", hold: "재고 잡기", markHeld: "재고 이미 빠져 있음으로 표시", markNotHeld: "재고 안 빠짐으로 표시", reissueLink: "링크 새로 만듦", migrate: "예전 주문 정리" };
+const EVENT_KO = { create: "주문 접수", paid: "손님이 송금했다고 알림", edit: "손님이 주문 수정", cancel: "취소", confirm: "결제 확인", notFound: "입금 못 찾음", revert: "되돌리기", prepare: "준비 시작", ship: "발송", deliver: "배송 완료", setTracking: "송장 번호 저장", revive: "주문 되살리기", hold: "재고 잡기", markHeld: "재고 이미 빠져 있음으로 표시", markNotHeld: "재고 안 빠짐으로 표시", reissueLink: "링크 새로 만듦", migrate: "예전 주문 정리", notice: "손님 안내 보냄" };
 const ACTOR_KO = { customer: "손님", admin: "사장님", system: "시스템" };
 // 주문 기록: orders/{id}/events, read only. Opened only when the owner unfolds it.
 function OrderEvents({ orderId }) {
@@ -365,7 +365,7 @@ function AdminDashboard({onLogout}) {
   useEffect(()=>()=>{Object.values(trackingTimers.current).forEach(clearTimeout);Object.values(stockTimers.current).forEach(clearTimeout);Object.values(markTimers.current).forEach(clearTimeout);},[]);
   useEffect(()=>{productsRef.current=products;},[products]);
   const [dragIdx,setDragIdx]=useState(null);const [dragOverIdx,setDragOverIdx]=useState(null);
-  const [pSearch,setPSearch]=useState("");const [pSort,setPSort]=useState("order");const [pCatFilter,setPCatFilter]=useState("all");
+  const [pSearch,setPSearch]=useState("");const [pSort,setPSort]=useState("order");const [pCatFilter,setPCatFilter]=useState("all");const [pArch,setPArch]=useState(false);const [undo,setUndo]=useState(null);const undoTimer=useRef(null);
   
   useEffect(()=>{
     const unsubs=[];
@@ -384,8 +384,12 @@ function AdminDashboard({onLogout}) {
   const overdue=useMemo(()=>orders.filter(o=>isOverdue(o,now)).sort((a,b)=>(toMs(a.payDeadline)||0)-(toMs(b.payDeadline)||0)),[orders,now]);
   const cleanup=useMemo(()=>orders.filter(needsCleanup).sort((a,b)=>(toMs(a.createdAt)||0)-(toMs(b.createdAt)||0)),[orders]);
   const heldMap=useMemo(()=>heldByOrders(orders),[orders]);
+  const liveProducts=useMemo(()=>products.filter(p=>!p.archived),[products]);
   const exportCSV=()=>{const s=orders.filter(o=>o.status==="confirmed"||o.status==="preparing");if(!s.length){noti("배송할 주문이 없습니다");return;}const csv=shippingCsv(s);const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`novo_shipping_${laDay(Date.now())}.csv`;a.click();noti(`${s.length}건 CSV 다운로드`);};
-  const handleDeleteProduct=async id=>{const pr=products.find(x=>x.id===id);if(!window.confirm(`"${pr?.nameKo||pr?.nameEn||id}" 제품을 삭제하시겠습니까?\n삭제하면 되돌릴 수 없습니다.`))return;try{await deleteProduct(id);noti("제품 삭제 완료");}catch(e){noti(`제품 삭제 실패 — 삭제되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}};
+  const pName=pr=>pr?.nameKo||pr?.nameEn||pr?.id;
+  // Archive = hidden from the customers and from the normal list (and turned off); it can come back. Delete only for products no order ever mentioned.
+  const archiveProduct=async(pr,archived)=>{try{await updateProduct(pr.id,archived?{archived:true,active:false}:{archived:false});showUndo(archived?`"${pName(pr)}" 보관함으로 옮겼어요 (손님 화면에서 숨겨졌어요)`:`"${pName(pr)}" 복원했어요. 판매하려면 ‘수정’에서 판매 중으로 켜 주세요`,()=>archiveProduct(pr,!archived));}catch(e){noti(`제품 ${archived?"보관":"복원"} 실패 — 바뀌지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}};
+  const askDeleteProduct=pr=>{if(!canDeleteProduct(pr,orders)){noti("주문 이력이 있는 상품은 삭제할 수 없어요. 보관만 가능해요",true);return;}setAsk({title:"상품을 삭제할까요?",body:`“${pName(pr)}” — 주문 이력이 없는 보관 상품이라 삭제할 수 있어요. 되돌릴 수 없어요.`,ok:"네, 삭제",cancel:"그만두기",danger:true,onOk:async()=>{try{await deleteProduct(pr.id);noti("상품을 삭제했어요");}catch(e){noti(`제품 삭제 실패 — 삭제되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.${errTxt(e)}`,true);}}});};
   // Every order change goes to the server (it checks the status, moves the stock and writes the history). Returns true when it went through.
   const runOrder=async(o,orderAction,payload)=>{try{await adminApi("order",{orderId:o._docId,orderAction,...(payload?{payload}:{})});return {ok:true};}catch(e){return {ok:false,error:e};}};
   const handleOrderAction=async(o,orderAction,label,payload)=>{
@@ -469,7 +473,13 @@ function AdminDashboard({onLogout}) {
   const askCancel=o=>{const held=o.stockDeducted===true;setAsk({title:"주문을 취소할까요?",body:`${o.orderNum} · ${o.customer?.name||""} · ${money(o.total)}. ${held?"잡아 두었던 재고가 되돌아갑니다.":o.stockDeducted===false?"이 주문은 재고를 잡고 있지 않아 재고는 그대로입니다.":"예전 주문이라 재고가 빠졌는지 기록이 없으면 취소되지 않을 수 있습니다."}${o.paymentStatus==="submitted"||o.paymentStatus==="confirmed"?" 이미 입금된 주문이면 환불은 따로 해 주셔야 해요.":""}`,ok:"주문 취소",cancel:"닫기",danger:true,onOk:()=>handleOrderAction(o,"cancel",`${o.orderNum} → 취소`)});};
   const nextAct=(o,nx)=>{if(nx.k==="pay")return approve(o);if(nx.k==="prep")return handleOrderAction(o,"prepare",`${o.orderNum} → 준비중`);if(nx.k==="pickdone")return handleOrderAction(o,"deliver",`${o.orderNum} → ${o.deliveryMethod==="irvine"?"배달":"픽업"} 완료`);if(nx.k==="deliver")return handleOrderAction(o,"deliver",`${o.orderNum} → 배송완료`);};
   const reissueAsk=o=>setAsk({title:"링크를 새로 만들까요?",body:`${o.orderNum}: 예전 링크는 더 이상 열리지 않습니다. 손님에게 새 링크를 다시 보내야 해요.`,ok:"새로 만들기",color:C.primary,onOk:()=>reissueLink(o,true)});
-  const orderActions={act:handleOrderAction,ask:setAsk,approve,askCancel,next:nextAct,copyLink,reissue:reissueAsk,trackingChange:handleTrackingUpdate,trkMark,openMsg:(o,kind)=>setMsg({o,kind}),renderEvents:o=><OrderEvents orderId={o._docId}/>};
+  // Archive / delete / note / notice: each goes to the server; the order list refreshes by itself when the server has written the change.
+  const showUndo=(text,fn)=>{setUndo({text,fn});if(undoTimer.current)clearTimeout(undoTimer.current);undoTimer.current=setTimeout(()=>setUndo(null),8000);};
+  const archiveOrder=async(o,archived)=>{if(busyIds.current[o._docId])return;busyIds.current[o._docId]=true;try{await adminArchiveOrder(o._docId,archived);setOpenOrderId(null);showUndo(`${o.orderNum}: ${archived?"보관함으로 옮겼어요":"보관함에서 꺼냈어요"}`,()=>archiveOrder(o,!archived));}catch(e){noti(`${o.orderNum} ${archived?"보관":"꺼내기"} 실패 — 바뀌지 않았습니다. ${errKo(e)}`,true);}finally{delete busyIds.current[o._docId];}};
+  const deleteOrderNow=async o=>{if(busyIds.current[o._docId])return;busyIds.current[o._docId]=true;try{await adminDeleteOrder(o._docId);setOpenOrderId(null);noti(`${o.orderNum}: 완전히 삭제했어요`);}catch(e){noti(`${o.orderNum} 삭제 실패 — 삭제되지 않았습니다. ${errKo(e)}`,true);}finally{delete busyIds.current[o._docId];}};
+  const askDelete=o=>setAsk({title:"완전 삭제할까요?",body:`${o.orderNum} · ${o.customer?.name||""} — 돈을 받지 않고 취소된 주문이라 삭제할 수 있어요. 보기 싫기만 하다면 “보관”을 추천해요.`,ok:"삭제 계속",cancel:"그만두기",danger:true,onOk:()=>{setAsk({title:"정말 삭제합니다",body:`${o.orderNum}을(를) 지우면 주문과 기록이 함께 사라지고 되돌릴 수 없어요.`,ok:"네, 완전 삭제",cancel:"그만두기",danger:true,onOk:()=>deleteOrderNow(o)});return {keep:true};}});
+  const openNotice=(o,kind)=>{if(!noticeAllowed(o,kind)){noti(kind==="pay"?"입금 안내는 아직 입금 전인 주문에만 보낼 수 있어요":"발송 안내는 결제 확인 후 발송 전 주문에만 보낼 수 있어요",true);return;}setMsg({o,kind});};
+  const orderActions={saveNote:(o,v)=>adminSetNote(o._docId,v),archive:archiveOrder,askDelete,act:handleOrderAction,ask:setAsk,approve,askCancel,next:nextAct,copyLink,reissue:reissueAsk,trackingChange:handleTrackingUpdate,trkMark,openMsg:openNotice,renderEvents:o=><OrderEvents orderId={o._docId}/>};
   // Several parcels: the usual "ship" action (tracking number + status) for each order, one after another. A failure on one order never stops the rest.
   const runBulkShip=async rows=>{const res={ok:[],fail:[]};for(const {o,trackingNum} of rows){if(busyIds.current[o._docId]){res.fail.push({orderNum:o.orderNum,why:"다른 처리 중이에요"});continue;}busyIds.current[o._docId]=true;try{if(trackingTimers.current[o._docId]){clearTimeout(trackingTimers.current[o._docId]);delete trackingTimers.current[o._docId];}const r=await runOrder(o,"ship",{trackingNum});if(r.ok)res.ok.push(o.orderNum);else res.fail.push({orderNum:o.orderNum,why:errKo(r.error)});}finally{delete busyIds.current[o._docId];}}return res;};
   const openBulk=ids=>{setBulkIds(ids);setOSub("bulk");};
@@ -488,7 +498,7 @@ function AdminDashboard({onLogout}) {
       <div className="novo-admin-content" style={{padding:wide?20:"12px 12px 96px",maxWidth:wide?1100:640,margin:"0 auto"}}>
         {!loaded&&<div style={{textAlign:"center",padding:"60px 0",color:C.tLight}}><div style={{fontSize:40,marginBottom:12}}>⏳</div><div>Firebase 데이터 로딩 중...</div></div>}
 
-        {loaded&&tab==="today"&&<TodayView orders={orders} products={products} now={now} sales={sales} go={goTo}/>}
+        {loaded&&tab==="today"&&<TodayView orders={orders} products={liveProducts} now={now} sales={sales} go={goTo}/>}
 
         {loaded&&tab==="orders"&&<div><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16,flexWrap:"wrap",gap:10}}>{wide?<h2 style={{fontFamily:"'DM Serif Display',serif",fontSize:24,margin:0}}>📦 주문 관리</h2>:<span/>}<div className="novo-legacy-btns" style={{display:"flex",gap:8,flexWrap:"wrap"}}><button onClick={exportCSV} style={BTN}>📄 배송 CSV</button><label style={{...BTN,background:"#8E44AD",cursor:"pointer",display:"inline-flex",alignItems:"center",gap:4}}>📥 트래킹 CSV 업로드<input type="file" accept=".csv,.xlsx,.xls" style={{display:"none"}} onChange={e=>{handleTrackingCSV(e.target.files[0]);e.target.value="";}}/></label></div></div>
         {csvResult&&(()=>{
@@ -537,6 +547,7 @@ function AdminDashboard({onLogout}) {
 
         {loaded&&tab==="products"&&(()=>{
           const base=[...products].filter(p=>{
+            if(!!p.archived!==pArch)return false;
             if(pCatFilter!=="all"&&p.category!==pCatFilter)return false;
             if(!pSearch)return true;
             const q=pSearch.toLowerCase();
@@ -566,8 +577,8 @@ function AdminDashboard({onLogout}) {
           };
           return <div className="novo-legacy">
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
-              <h2 style={{fontFamily:"'DM Serif Display',serif",fontSize:24,margin:0}}>🏷️ 제품 관리</h2>
-              <button onClick={()=>openProductForm(null)} style={BTN}>+ 제품 추가</button>
+              <h2 style={{fontFamily:"'DM Serif Display',serif",fontSize:24,margin:0}}>{pArch?"🗂 보관한 제품":"🏷️ 제품 관리"}</h2>
+              <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button onClick={()=>{setPArch(v=>!v);setPSearch("");setPCatFilter("all");}} style={{...BTN,minHeight:44,background:"#FFF",color:C.text,border:`1px solid ${C.border}`}}>{pArch?"← 제품 목록":`🗂 보관함 ${products.filter(x=>x.archived).length}`}</button>{!pArch&&<button onClick={()=>openProductForm(null)} style={{...BTN,minHeight:44}}>+ 제품 추가</button>}</div>
             </div>
             <div style={{display:"flex",gap:8,marginBottom:10,flexWrap:"wrap",alignItems:"center"}}>
               <input value={pSearch} onChange={e=>setPSearch(e.target.value)} placeholder="제품명, 브랜드 검색..." style={{...INP,maxWidth:220,padding:"8px 12px",fontSize:12}}/>
@@ -585,18 +596,19 @@ function AdminDashboard({onLogout}) {
               </select>
               <span style={{fontSize:11,color:C.tLight}}>{sorted.length}개 제품</span>
             </div>
-            {pSort==="order"&&<div style={{fontSize:11,color:C.tLight,marginBottom:12,padding:"8px 12px",background:"#F8F9FA",borderRadius:8,border:`1px dashed ${C.border}`}}>
+            {pArch&&<div style={{fontSize:12,color:C.tLight,marginBottom:12,padding:"8px 12px",background:"#F8F9FA",borderRadius:8,border:`1px dashed ${C.border}`,lineHeight:1.5}}>보관한 제품은 손님 화면에 안 보여요. 언제든 복원할 수 있어요. 주문 이력이 없는 제품만 완전히 삭제할 수 있어요.</div>}
+            {!pArch&&pSort==="order"&&<div style={{fontSize:11,color:C.tLight,marginBottom:12,padding:"8px 12px",background:"#F8F9FA",borderRadius:8,border:`1px dashed ${C.border}`}}>
               💡 드래그해서 순서 변경 · 변경 즉시 고객 사이트 반영
             </div>}
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:12}}>
               {sorted.map((p,idx)=><div key={p.id}
-                draggable={pSort==="order"&&!pSearch&&pCatFilter==="all"}
-                onDragStart={()=>{if(pSort==="order"&&!pSearch&&pCatFilter==="all")setDragIdx(idx);}}
+                draggable={!pArch&&pSort==="order"&&!pSearch&&pCatFilter==="all"}
+                onDragStart={()=>{if(!pArch&&pSort==="order"&&!pSearch&&pCatFilter==="all")setDragIdx(idx);}}
                 onDragOver={e=>{e.preventDefault();if(dragOverIdx!==idx)setDragOverIdx(idx);}}
                 onDragLeave={()=>{if(dragOverIdx===idx)setDragOverIdx(null);}}
                 onDrop={e=>handleDrop(e,idx)}
                 onDragEnd={()=>{setDragIdx(null);setDragOverIdx(null);}}
-                onTouchStart={e=>{setDragIdx(idx);}}
+                onTouchStart={e=>{if(!pArch)setDragIdx(idx);}}
                 onTouchEnd={()=>{if(dragIdx!==null&&dragOverIdx!==null&&dragIdx!==dragOverIdx){const fakeE={preventDefault:()=>{}};handleDrop(fakeE,dragOverIdx);}else{setDragIdx(null);setDragOverIdx(null);}}}
                 style={{
                   background:dragIdx===idx?"#E8F0EB":dragOverIdx===idx&&dragIdx!==null?"#FFF3EB":"#FFF",
@@ -631,8 +643,11 @@ function AdminDashboard({onLogout}) {
                   </div>
                 </div>
                 <div style={{display:"flex",gap:6,marginTop:10,justifyContent:"flex-end"}}>
-                  <button onClick={()=>openProductForm(p)} onMouseDown={e=>e.stopPropagation()} style={{...BTNS,background:"#3498DB"}}>✏️ 수정</button>
-                  <button onClick={()=>handleDeleteProduct(p.id)} onMouseDown={e=>e.stopPropagation()} style={{...BTNS,background:C.danger}}>🗑 삭제</button>
+                  {!pArch&&<button onClick={()=>openProductForm(p)} onMouseDown={e=>e.stopPropagation()} style={{...BTNS,minHeight:44,background:"#3498DB"}}>✏️ 수정</button>}
+                  {pArch?<>
+                    <button onClick={()=>archiveProduct(p,false)} onMouseDown={e=>e.stopPropagation()} style={{...BTNS,minHeight:44,background:C.primary}}>📤 복원</button>
+                    {canDeleteProduct(p,orders)?<button onClick={()=>askDeleteProduct(p)} onMouseDown={e=>e.stopPropagation()} style={{...BTNS,minHeight:44,background:C.danger}}>🗑 삭제</button>:<span style={{fontSize:11,color:C.tLight,alignSelf:"center",maxWidth:130,lineHeight:1.3}}>주문 이력이 있어 삭제할 수 없어요</span>}
+                  </>:<button onClick={()=>archiveProduct(p,true)} onMouseDown={e=>e.stopPropagation()} style={{...BTNS,minHeight:44,background:"#7F8C8D"}}>🗂 보관</button>}
                 </div>
               </div>)}
             </div>
@@ -648,12 +663,13 @@ function AdminDashboard({onLogout}) {
         {showPrF&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}><div style={{background:"#FFF",borderRadius:16,maxWidth:520,width:"100%",padding:24}}><h3 style={{margin:"0 0 20px",fontSize:18,fontWeight:700}}>{editPrCode?"프로모션 수정":"새 프로모션"}</h3><div style={{marginBottom:12}}><label style={LBL}>코드</label><input value={prf.code} onChange={e=>setPrf(p=>({...p,code:e.target.value.toUpperCase()}))} style={INP} placeholder="예: SUMMER30"/></div><div style={{marginBottom:12}}><label style={LBL}>타입</label><select value={prf.type} onChange={e=>setPrf(p=>({...p,type:e.target.value}))} style={INP}><option value="percent">% 할인</option><option value="fixed">$ 할인</option></select></div><div style={{marginBottom:12}}><label style={LBL}>할인 값</label><input value={prf.value} onChange={e=>setPrf(p=>({...p,value:Number(e.target.value)}))} type="number" style={INP}/></div><div style={{marginBottom:12}}><label style={LBL}>최소 주문 ($)</label><input value={prf.minOrder} onChange={e=>setPrf(p=>({...p,minOrder:Number(e.target.value)}))} type="number" style={INP}/></div><label style={{display:"flex",alignItems:"center",gap:6,fontSize:13,cursor:"pointer",marginBottom:16}}><input type="checkbox" checked={prf.active} onChange={e=>setPrf(p=>({...p,active:e.target.checked}))}/>활성화</label><div style={{display:"flex",gap:8,justifyContent:"flex-end"}}><button onClick={()=>setShowPrF(false)} style={{...BTN,background:"transparent",color:C.primary,border:`1px solid ${C.primary}`}}>취소</button><button onClick={handleSavePromo} style={BTN}>저장</button></div></div></div>}
         </div>}
 
-        {loaded&&tab==="inventory"&&<StockView products={products} onChange={handleStockChange} marks={stockMark} heldMap={heldMap} low={lowOnly} setLow={setLowOnly}/>}
-        {loaded&&tab==="more"&&<MoreView go={setTab} onLogout={onLogout}/>}
+        {loaded&&tab==="inventory"&&<StockView products={liveProducts} onChange={handleStockChange} marks={stockMark} heldMap={heldMap} low={lowOnly} setLow={setLowOnly}/>}
+        {loaded&&tab==="more"&&<MoreView go={setTab} onLogout={onLogout} onTestMail={adminTestMail}/>}
       </div>
       {!wide&&<nav aria-label="메인 메뉴" style={{position:"fixed",left:0,right:0,bottom:0,zIndex:1000,display:"grid",gridTemplateColumns:"repeat(5,1fr)",background:"#FFF",borderTop:`1px solid ${C.border}`,paddingBottom:"env(safe-area-inset-bottom)"}}>{PHONE_TABS.map(t=>{const on=tab===t.k||(t.k==="more"&&(tab==="categories"||tab==="promos"));return <button key={t.k} onClick={()=>{if(t.k==="orders"&&tab!=="orders")setOSub("list");setTab(t.k);}} aria-current={on?"page":undefined} style={{position:"relative",background:"none",border:"none",minHeight:56,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:2,fontSize:11,fontWeight:600,color:on?C.primary:C.tLight,cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>{on&&<span style={{position:"absolute",top:0,left:"22%",right:"22%",height:3,background:C.primary,borderRadius:"0 0 3px 3px"}}/>}<span style={{fontSize:20,lineHeight:1}}>{t.i}</span>{t.l}{t.k==="today"&&submittedCount>0&&<span style={{position:"absolute",top:5,left:"calc(50% + 6px)",minWidth:18,height:18,borderRadius:9,background:C.danger,color:"#FFF",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 5px"}}>{submittedCount}</span>}</button>;})}</nav>}
       {ask&&<ConfirmSheet ask={ask} onClose={()=>setAsk(null)} wide={wide}/>}
-      {msg&&<MessageSheet order={msg.o} kind={msg.kind} wide={wide} onClose={()=>setMsg(null)} onCopied={()=>noti("문구를 복사했어요 — 손님에게 직접 붙여 넣어 보내 주세요")}/>}
+      {msg&&<MessageSheet order={orders.find(x=>x._docId===msg.o._docId)||msg.o} kind={msg.kind} now={now} wide={wide} onClose={()=>setMsg(null)} send={args=>adminSendNotice(msg.o._docId,args)}/>}
+      {undo&&<div role="status" style={{position:"fixed",left:"50%",transform:"translateX(-50%)",bottom:wide?24:76,maxWidth:"min(420px,calc(100vw - 24px))",width:"max-content",background:"#2C3E50",color:"#FFF",padding:"6px 8px 6px 16px",borderRadius:12,fontSize:13,fontWeight:600,zIndex:2000,boxShadow:"0 4px 20px rgba(0,0,0,.25)",display:"flex",alignItems:"center",gap:10}}><span>{undo.text}</span><button onClick={()=>{const f=undo.fn;setUndo(null);f();}} style={{minHeight:44,padding:"0 14px",background:"none",border:"1px solid rgba(255,255,255,.5)",borderRadius:8,color:"#FFF",fontWeight:700,fontFamily:"inherit",cursor:"pointer"}}>되돌리기</button></div>}
     </div>
   );
 }

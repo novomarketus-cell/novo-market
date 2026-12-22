@@ -22,6 +22,10 @@ const ERR_KO = {
   price_zero: "가격이 0인 상품이 들어 있어요",
   not_editable: "지금은 수정할 수 없는 주문이에요",
   not_cancellable: "지금은 취소할 수 없는 주문이에요",
+  email_not_configured: "이메일 발송 설정(키)이 아직 서버에 없어요. 이메일은 보낼 수 없으니 “문구 복사”를 써 주세요",
+  email_failed: "이메일을 보내지 못했어요 (메일 서비스 오류). 아무것도 기록되지 않았어요. 잠시 뒤 다시 시도하거나 “문구 복사”를 써 주세요",
+  no_email: "이 주문에는 이메일 주소가 없어요",
+  not_deletable: "삭제할 수 없는 주문이에요. 입금 전에 취소된 주문만 지울 수 있어요. 보관만 해 주세요",
 };
 
 // Rows the tracking upload can skip, in words.

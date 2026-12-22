@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { C, INP, BTN44, GHOST44 } from "./theme";
 import { Pill, LatePill } from "./ui";
-import { TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt } from "./adminLogic";
-import { toMs, ageText } from "../adminOrders";
+import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, hasAnyNotice, TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt } from "./adminLogic";
+import { toMs, ageText, errKo } from "../adminOrders";
 
 const card = { background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14 };
 const lbl = { fontSize: 11, fontWeight: 700, color: C.tLight, marginBottom: 6, letterSpacing: ".03em" };
@@ -14,6 +14,33 @@ function Seg({ items, value, onChange }) {
   return <div style={{ display: "flex", background: "#E4E7EC", borderRadius: 12, padding: 3, gap: 3 }}>{items.map(([k, l]) => <button key={k} onClick={() => onChange(k)} style={{ flex: 1, minHeight: 44, borderRadius: 10, border: "none", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit", background: value === k ? "#FFF" : "none", color: value === k ? C.text : C.tLight, boxShadow: value === k ? "0 1px 3px rgba(0,0,0,.1)" : "none" }}>{l}</button>)}</div>;
 }
 const KV = ({ icon, children }) => <div style={{ display: "flex", gap: 8, fontSize: 14, padding: "3px 0", alignItems: "flex-start" }}><span style={{ width: 20, flex: "none" }}>{icon}</span><span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{children}</span></div>;
+
+// Admin memo for one order (the customer never sees it). Saves by itself 0.8 s after typing stops, or when the box loses focus.
+function NoteBox({ o, a }) {
+  const [val, setVal] = useState(noteOf(o));
+  const [mark, setMark] = useState(null); // saving | saved | err
+  const [errText, setErrText] = useState("");
+  const timer = useRef(null), saved = useRef(noteOf(o)), cur = useRef(noteOf(o)), alive = useRef(true), orderRef = useRef(o);
+  orderRef.current = o;
+  useEffect(() => { alive.current = true; return () => { alive.current = false; if (timer.current) { clearTimeout(timer.current); if (cur.current !== saved.current) a.saveNote(orderRef.current, cur.current).catch(() => {}); } }; }, []); // eslint-disable-line
+  const save = async () => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    const v = cur.current;
+    if (v === saved.current && mark !== "err") return;
+    setMark("saving");
+    try { await a.saveNote(orderRef.current, v); saved.current = v; if (alive.current) setMark(cur.current === v ? "saved" : null); }
+    catch (e) { if (alive.current) { setMark("err"); setErrText(errKo(e)); } }
+  };
+  const change = v => { const t = v.slice(0, NOTE_MAX); setVal(t); cur.current = t; setMark(null); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(save, 800); };
+  return <div>
+    <div style={lbl}>관리자 메모 (손님에게 안 보여요)</div>
+    <textarea value={val} onChange={e => change(e.target.value)} onBlur={save} maxLength={NOTE_MAX} placeholder="예: 선물 포장 요청, 전화로 입금 확인함" aria-label="관리자 메모" style={{ ...INP, minHeight: 72, fontSize: 16, lineHeight: 1.5, resize: "vertical" }} />
+    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, fontWeight: 600, minHeight: 18, marginTop: 3 }}>
+      <span aria-live="polite" style={{ color: mark === "err" ? C.danger : "#1E7D46" }}>{mark === "saving" ? <span style={{ color: C.tLight }}>저장 중…</span> : mark === "saved" ? "저장됨 ✓" : mark === "err" ? <>저장하지 못했어요. {errText} <button onClick={save} style={{ border: "none", background: "none", color: C.danger, textDecoration: "underline", fontWeight: 700, cursor: "pointer", fontFamily: "inherit", fontSize: 12, padding: 0, minHeight: 32 }}>다시 저장</button></> : ""}</span>
+      <span style={{ color: C.tLight, fontWeight: 500 }}>{val.length}/{NOTE_MAX}</span>
+    </div>
+  </div>;
+}
 
 // a = actions from the dashboard: act, ask, copyLink, reissue, trackingChange, trkMark, openMsg, renderEvents
 function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) {
@@ -40,6 +67,12 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
       <div style={{ ...lbl, color: C.danger }}>{late ? `입금 기한 지남 · 주문 후 ${ageText(toMs(o.createdAt), now)}` : `발송 지연 · 입금 확인 후 ${ageText(toMs(o.updatedAt), now)}`}</div>
       <button onClick={() => a.openMsg(o, late ? "pay" : "ship")} style={{ ...BTN44, width: "100%", background: C.danger }}>{late ? "💬 입금 안내 보내기" : "💬 발송 안내 보내기"}</button>
     </div>}
+    {["pay", "ship"].some(k => noticesOf(o, k).length > 0) && <div>
+      <div style={lbl}>손님 안내 기록</div>
+      <div style={{ background: "#F8F9FA", borderRadius: 10, padding: "6px 12px", fontSize: 13, display: "grid", gap: 4 }}>
+        {["pay", "ship"].flatMap(k => noticesOf(o, k)).sort((x, y) => (toMs(x.at) || 0) - (toMs(y.at) || 0)).map((n, i) => <div key={i}>✉️ {noticeLine(n, now)}</div>)}
+      </div>
+    </div>}
     <div>
       <div style={lbl}>연락처 · 배송</div>
       {fmtOrderAt(o.createdAt, now) && <KV icon="🕒">주문 {fmtOrderAt(o.createdAt, now)}</KV>}
@@ -59,14 +92,20 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
         <div style={{ display: "flex", justifyContent: "space-between", padding: "6px 0 3px", fontWeight: 700 }}><span>합계</span><span>{money(o.total)}</span></div>
       </div>
     </div>
+    <NoteBox key={o._docId} o={o} a={a} />
     <button onClick={() => setMoreOpen(!moreOpen)} aria-expanded={moreOpen} style={{ ...GHOST44, width: "100%" }}>{moreOpen ? "더보기 닫기 ▴" : "더보기 ▾"}</button>
     {moreOpen && <div style={{ background: C.bg, borderRadius: 12, padding: 6, display: "grid", gap: 4 }}>
       {o.status === "pending_payment" && <MenuBtn onClick={() => a.approve(o, true)}>💳 입금을 직접 확인했어요 (결제 확인)</MenuBtn>}
       {REVERT_TO[o.status] && <MenuBtn onClick={() => a.ask({ title: "이전 단계로 되돌릴까요?", body: `${o.orderNum}: ${Pill_label(o.status)} → ${REVERT_TO[o.status]}`, ok: "되돌리기", color: "#B7791F", onOk: () => a.act(o, "revert", `${o.orderNum} ← ${REVERT_TO[o.status]}`) })}>↩️ 이전 단계로 되돌리기 ({REVERT_TO[o.status]})</MenuBtn>}
       {["pending_payment", "payment_submitted", "confirmed", "preparing"].includes(o.status) && <MenuBtn danger onClick={() => a.askCancel(o)}>🚫 주문 취소</MenuBtn>}
       {o.status === "cancelled" && <MenuBtn onClick={() => a.ask({ title: "주문을 되살릴까요?", body: `${o.orderNum}: 재고를 다시 잡고 '결제 확인' 상태로 돌립니다. 재고가 모자라면 되살려지지 않습니다.`, ok: "되살리기", color: C.primary, onOk: () => a.act(o, "revive", `${o.orderNum} → 주문 되살림 (결제 확인)`) })}>♻️ 주문 되살리기</MenuBtn>}
+      {["pay", "ship"].filter(k => noticeAllowed(o, k)).map(k => <MenuBtn key={k} onClick={() => a.openMsg(o, k)}>💬 {k === "pay" ? "입금 안내 보내기" : "발송 안내 보내기"}{lastNotice(o, k) ? " (이미 보냄)" : ""}</MenuBtn>)}
       {o.token && <MenuBtn onClick={() => a.copyLink(o)}>🔗 주문 링크 복사</MenuBtn>}
       {o.token && <MenuBtn onClick={() => a.reissue(o)}>🔄 링크 새로 만들기</MenuBtn>}
+      {canArchive(o) && <MenuBtn onClick={() => a.archive(o, true)}>🗂 보관 (목록에서 숨김)</MenuBtn>}
+      {o.archived && <MenuBtn onClick={() => a.archive(o, false)}>📤 보관함에서 꺼내기</MenuBtn>}
+      {canDeleteOrder(o) && <MenuBtn danger onClick={() => a.askDelete(o)}>🗑 완전 삭제 (돈 받지 않은 주문만)</MenuBtn>}
+      {!canDeleteOrder(o) && o.status !== "pending_payment" && <div style={{ fontSize: 12, color: C.tLight, padding: "2px 8px" }}>💡 결제된 주문은 삭제할 수 없어요. 보관만 가능해요.</div>}
       <MenuBtn onClick={() => setLogOpen(!logOpen)}>🕘 {logOpen ? "기록 닫기" : "기록 보기"}</MenuBtn>
       {o.token && <div style={{ fontSize: 11, color: C.tLight, padding: "2px 8px" }}>링크는 주문에 적힌 연락처로만 보내세요.</div>}
     </div>}
@@ -90,7 +129,7 @@ function OrderCard({ o, now, a, open, onToggle, selMode, picked, onPick }) {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 700, fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{(o.customer && o.customer.name) || "(이름 없음)"}</div>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 3, fontSize: 12, color: C.tLight }}>
-          <span>{o.orderNum}</span><span>{methodIcon(o)}</span><Pill status={o.status} />{late && <LatePill>입금 기한 지남</LatePill>}{sLate && <LatePill>발송 지연</LatePill>}
+          <span>{o.orderNum}</span><span>{methodIcon(o)}</span><Pill status={o.status} />{late && <LatePill>입금 기한 지남</LatePill>}{sLate && <LatePill>발송 지연</LatePill>}{hasAnyNotice(o) && <Pill bg="#E8F0EB" fg="#1E7D46">✉️ 안내 보냄</Pill>}{o.archived && <Pill bg="#EEF0F3" fg="#6B7587">보관</Pill>}
           {o.paymentStatus === "refund_needed" && <LatePill>환불 필요</LatePill>}
         </div>
         {fmtOrderAt(o.createdAt, now) && <div style={{ marginTop: 2, fontSize: 12, color: C.tLight }}>{fmtOrderAt(o.createdAt, now)}</div>}
@@ -125,12 +164,13 @@ export function OrdersList({ orders, now, tab, setTab, meth, setMeth, q, setQ, o
       {TABS.map(t => { const on = tab === t.k && !query; return <button key={t.k} role="tab" aria-selected={on} onClick={() => { setQ(""); setTab(t.k); setOpenId(null); }} style={{ flex: "none", minHeight: 44, padding: "0 14px", borderRadius: 22, background: on ? C.primary : "#FFF", border: `1px solid ${on ? C.primary : C.border}`, fontSize: 13, fontWeight: 600, color: on ? "#FFF" : C.tLight, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}>{t.l} <span style={{ fontSize: 12, fontWeight: t.warn && counts[t.k] ? 700 : 500, color: on ? "#FFF" : t.warn && counts[t.k] ? C.danger : "inherit" }}>{counts[t.k]}</span></button>; })}
     </div>
     <div style={{ marginBottom: 12 }}><Seg items={[["all", "전체"], ["ship", "📦 택배"], ["pickup", "🏪 픽업·배달"]]} value={meth} onChange={setMeth} /></div>
+    {!query && tab === "arch" && <div style={{ fontSize: 12, color: C.tLight, margin: "0 4px 10px" }}>보관한 주문은 다른 탭에 안 보여요. 검색에는 나와요.</div>}
     {query && <div style={{ fontSize: 12, color: C.tLight, margin: "0 4px 10px" }}>모든 탭에서 “{query}” 검색 · {rows.length}건</div>}
     {!query && tab === "ship" && <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
       <button onClick={onPack} style={{ ...GHOST44, flex: 1 }}>🧾 포장 목록</button>
       <button onClick={() => { setSelMode(!selMode); setPicked({}); }} style={{ ...GHOST44, flex: 1 }}>{selMode ? "선택 끝내기" : "☑️ 여러 건 선택"}</button>
     </div>}
-    {!rows.length && <div style={{ textAlign: "center", color: C.tLight, padding: "30px 0", fontSize: 14, lineHeight: 1.7 }}>{query ? "찾는 주문이 없어요." : <>이 탭에는 주문이 없어요.<br />할 일을 다 끝냈어요 👏</>}</div>}
+    {!rows.length && <div style={{ textAlign: "center", color: C.tLight, padding: "30px 0", fontSize: 14, lineHeight: 1.7 }}>{query ? "찾는 주문이 없어요." : tab === "arch" ? "보관한 주문이 없어요. 끝난 주문은 ‘더보기 → 보관’으로 여기에 모아 둘 수 있어요." : <>이 탭에는 주문이 없어요.<br />할 일을 다 끝냈어요 👏</>}</div>}
     {rows.map(o => <OrderCard key={o._docId || o.orderNum} o={o} now={now} a={a} open={openId === o._docId} onToggle={() => setOpenId(openId === o._docId ? null : o._docId)} selMode={selMode} picked={!!picked[o._docId]} onPick={id => setPicked(p => ({ ...p, [id]: !p[id] }))} />)}
     {selMode && <div style={{ position: "sticky", bottom: 8, background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14, padding: 10, display: "flex", gap: 8, alignItems: "center", boxShadow: "0 -4px 16px rgba(0,0,0,.08)", marginTop: 10 }}>
       <b style={{ flex: 1 }}>{pickedIds.length}건 선택</b>

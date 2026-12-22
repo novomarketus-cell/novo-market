@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { laDay, salesSummary, isPayLate, isShipLate, inTab, matchOrder, nextStep, addressLine, packTotals, lowItems, parseTrackingPaste, noticeText, methodOf, iPaidAtMs, fmtOrderAt } from "../src/admin/adminLogic.js";
+import { laDay, salesSummary, isPayLate, isShipLate, inTab, matchOrder, nextStep, addressLine, packTotals, lowItems, parseTrackingPaste, noticeText, methodOf, iPaidAtMs, fmtOrderAt, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, canDeleteProduct, productsWithOrders } from "../src/admin/adminLogic.js";
 
 const H = 3600000;
 const NOW = Date.UTC(2026, 11, 21, 20, 0, 0); // Dec 21 12:00 in Los Angeles
@@ -119,4 +119,64 @@ test("fmtOrderAt: LA time, year only when not this year, empty without createdAt
   assert.equal(fmtOrderAt(Date.UTC(2026, 11, 21, 20, 0), NOW), "12/21(월) 오후 12:00");
   assert.equal(fmtOrderAt(undefined, NOW), "");
   assert.equal(fmtOrderAt(null, NOW), "");
+});
+
+test("sales: month by LA calendar, week = last 7 days, unpaid and cancelled never count as revenue", () => {
+  const now = Date.UTC(2026, 11, 3, 20, 0, 0); // Dec 3, 12:00 LA
+  const s = salesSummary([
+    ord({ createdAt: now, total: 10 }),                                  // today
+    ord({ createdAt: now - 2 * 24 * H, total: 20 }),                      // Dec 1: this month and this week
+    ord({ createdAt: now - 4 * 24 * H, total: 40 }),                      // Nov 29: this week, last month
+    ord({ createdAt: Date.UTC(2026, 11, 1, 7, 30, 0), total: 5 }),        // Nov 30 11:30pm LA: last month, not this month
+    ord({ createdAt: now - 1 * H, total: 7, status: "pending_payment" }), // counts as an order, not as revenue
+    ord({ createdAt: now - 1 * H, total: 99, status: "cancelled" }),
+  ], now);
+  assert.equal(s.todayRev, 10);
+  assert.equal(s.monthRev, 30);
+  assert.equal(s.monthOrders, 3);
+  assert.equal(s.weekRev, 75);
+  assert.equal(s.weekOrders, 5);
+});
+
+test("archived orders are only in the archive tab", () => {
+  const a = ord({ status: "delivered", archived: true });
+  assert.equal(inTab(a, "arch", NOW), true);
+  assert.equal(inTab(a, "done", NOW), false);
+  assert.equal(inTab(ord({ status: "delivered" }), "arch", NOW), false);
+  assert.equal(inTab(ord({ status: "delivered" }), "done", NOW), true);
+  assert.equal(matchOrder(a, "N-1"), true); // search still finds it
+});
+
+test("notices: records per kind, newest last; the server only takes pay while unpaid and ship while cooking", () => {
+  const o = ord({ notices: [{ kind: "ship", method: "copy", at: 2000 }, { kind: "pay", method: "email", at: 1000 }, { kind: "pay", method: "email", at: 3000 }, { kind: "x", method: "email", at: 1 }, { kind: "pay", method: "sms", at: 1 }] });
+  assert.deepEqual(noticesOf(o, "pay").map(n => n.at), [1000, 3000]);
+  assert.equal(lastNotice(o, "pay").at, 3000);
+  assert.equal(lastNotice(ord(), "pay"), null);
+  assert.equal(noticeAllowed(ord({ status: "pending_payment" }), "pay"), true);
+  assert.equal(noticeAllowed(ord({ status: "confirmed" }), "pay"), false);
+  assert.equal(noticeAllowed(ord({ status: "preparing" }), "ship"), true);
+  assert.equal(noticeAllowed(ord({ status: "shipped" }), "ship"), false);
+  assert.match(noticeLine({ kind: "pay", method: "copy", at: Date.UTC(2026, 11, 21, 22, 22) }, NOW), /^입금 안내 보냄 · 12\/21\(월\) 오후 2:22 · 문구 복사$/);
+});
+
+test("archive only finished orders; delete only orders cancelled before any payment", () => {
+  assert.equal(canArchive(ord({ status: "delivered" })), true);
+  assert.equal(canArchive(ord({ status: "cancelled" })), true);
+  assert.equal(canArchive(ord({ status: "shipped" })), false);
+  assert.equal(canArchive(ord({ status: "pending_payment" })), false);
+  assert.equal(canArchive(ord({ status: "delivered", archived: true })), false);
+  assert.equal(canDeleteOrder(ord({ status: "cancelled", paymentStatus: "unpaid" })), true);
+  assert.equal(canDeleteOrder(ord({ status: "cancelled" })), false); // old order without paymentStatus: archive only (the server refuses it too)
+  assert.equal(canDeleteOrder(ord({ status: "cancelled", paymentStatus: "submitted" })), false);
+  assert.equal(canDeleteOrder(ord({ status: "cancelled", paymentStatus: "refund_needed" })), false);
+  assert.equal(canDeleteOrder(ord({ status: "cancelled", paymentStatus: "unpaid", senderName: "Kim" })), false);
+  assert.equal(canDeleteOrder(ord({ status: "delivered" })), false);
+});
+
+test("a product with any order history cannot be deleted", () => {
+  const orders = [ord({ items: [{ id: "p1", qty: 1 }, { id: 7, qty: 1 }] }), ord({ items: null })];
+  assert.deepEqual([...productsWithOrders(orders)].sort(), ["7", "p1"]);
+  assert.equal(canDeleteProduct({ id: "p1" }, orders), false);
+  assert.equal(canDeleteProduct({ id: "7" }, orders), false);
+  assert.equal(canDeleteProduct({ id: "p2" }, orders), true);
 });
