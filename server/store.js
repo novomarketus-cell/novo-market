@@ -7,8 +7,10 @@
 // Server-only collections: orderCodes/{code} = { orderId }, orderRequests/{requestId} = { orderId, createdAt, expireAt },
 // rateLimits (./rateLimit.js), stockLog.
 import { randomBytes, randomInt as cryptoRandomInt } from "node:crypto";
-import { Timestamp } from "firebase-admin/firestore";
-import { cleanInput, planCreate, planCustomer, planAdmin, publicView, phoneDigitsOf, promoUsable } from "./lifecycle.js";
+import { Timestamp, FieldValue } from "firebase-admin/firestore";
+import { cleanInput, planCreate, planCustomer, planAdmin, publicView, phoneDigitsOf, promoUsable, eventOf } from "./lifecycle.js";
+import { planNote, planArchive, planNotice, planDelete, noticeFits } from "./orderMeta.js";
+import { noticeSubject, cleanBody, validEmail, testMailText, TEST_MAIL_TO } from "./notices.js";
 import { makeCode, randomBody } from "./orderCode.js";
 import { hitRate, rateInTx, HOUR, LIMITS } from "./rateLimit.js";
 import { promoSnapshot } from "../src/totals.js";
@@ -288,4 +290,97 @@ export const applyTracking = async (db, rows, now) => {
     for (const r of results) (r.reason ? skipped : matched).push(r);
   }
   return { ok: true, matched, skipped };
+};
+
+// ---------- owner extras: note, archive, notice record, delete, notice e-mail ----------
+// None of these touch status, stock, money or updatedAt. Fields: adminNote, archived, archivedAt, notices.
+
+const MAX_DELETE_EVENTS = 500;
+
+// Runs fn(order, ref, tx) inside a transaction on one order; plain refusals come back as they are.
+const onOrder = (db, orderId, fn) => {
+  if (!safeId(orderId)) return fail("not_found");
+  return db.runTransaction(async tx => {
+    const ref = db.doc(`orders/${orderId}`);
+    const snap = await tx.get(ref);
+    if (!snap.exists) return fail("not_found");
+    return fn(fromStore(snap.data()), ref, tx);
+  });
+};
+
+export const setAdminNote = (db, orderId, raw) => onOrder(db, orderId, (order, ref, tx) => {
+  const r = planNote(order, raw);
+  if (!r.ok) return r;
+  tx.update(ref, { adminNote: r.note === "" ? FieldValue.delete() : r.note });
+  return { ok: true };
+});
+
+export const archiveOrder = (db, orderId, archived, now) => onOrder(db, orderId, (order, ref, tx) => {
+  const r = planArchive(order, archived, now);
+  if (!r.ok) return r;
+  tx.update(ref, r.patch.archivedAt === null ? r.patch : { ...r.patch, archivedAt: Timestamp.fromMillis(r.patch.archivedAt) });
+  return { ok: true };
+});
+
+// Permanent delete: the order, its history events and its short code. The stock log keeps its rows (they only name the order id).
+// A one-line record (order number, status, time; no customer data) stays in the server-only collection deletedOrders.
+export const deleteOrder = (db, orderId, now) => onOrder(db, orderId, async (order, ref, tx) => {
+  const events = await tx.get(ref.collection("events").limit(MAX_DELETE_EVENTS + 1));
+  if (events.size > MAX_DELETE_EVENTS) return fail("not_deletable");
+  const r = planDelete(order, events.docs.map(d => d.data().type));
+  if (!r.ok) return r;
+  for (const d of events.docs) tx.delete(d.ref);
+  if (typeof order.code === "string" && safeId(order.code)) tx.delete(db.doc(`orderCodes/${order.code}`));
+  tx.delete(ref);
+  tx.set(db.collection("deletedOrders").doc(), { orderNum: order.orderNum ?? null, status: order.status, at: Timestamp.fromMillis(now) });
+  return { ok: true };
+});
+
+// Adds the notice row and one history event to the order. Inside a transaction.
+const recordNotice = (db, orderId, kind, method, now) => onOrder(db, orderId, (order, ref, tx) => {
+  const r = planNotice(order, kind, method, now);
+  if (!r.ok) return r;
+  tx.update(ref, r.patch);
+  tx.set(ref.collection("events").doc(), rowToStore(eventOf(now, "admin", "notice", order.status, order.status, { kind, method })));
+  return { ok: true };
+});
+
+const NOTICE_DAY_MS = 86400000;
+const mailFail = r => fail(r.code, r.detail);
+
+// method "copy": only the record. method "email": one mail to the address saved on the order, recorded only after Resend accepted it.
+export const sendNotice = async (db, mail, { orderId, kind, method, body } = {}, now) => {
+  if (!["pay", "ship"].includes(kind)) return fail("bad_input", { field: "kind" });
+  if (!["email", "copy"].includes(method)) return fail("bad_input", { field: "method" });
+  if (!safeId(orderId)) return fail("not_found");
+  const snap = await db.doc(`orders/${orderId}`).get();
+  if (!snap.exists) return fail("not_found");
+  const order = fromStore(snap.data());
+  if (!noticeFits(order, kind)) return fail("bad_transition");
+  if (method === "copy") {
+    const r = await recordNotice(db, orderId, kind, "copy", now);
+    return r.ok ? { ok: true, at: now } : r;
+  }
+  const text = cleanBody(body);
+  if (text === null) return fail("bad_input", { field: "body" });
+  if (!validEmail(order.email)) return fail("no_email");
+  if (!mail.ready()) return fail("email_not_configured");
+  if (!(await hitRate(db, "notice:email:day", LIMITS.noticePerDay, NOTICE_DAY_MS, now))) return fail("rate_limited");
+  const sent = await mail.send({ to: order.email, subject: noticeSubject(kind, order.lang === "en" ? "en" : "ko", order.orderNum), text });
+  if (!sent.ok) return mailFail(sent);
+  // The mail is out. If the record cannot be written the admin is told, so the mail is not sent twice by mistake.
+  let recorded = true;
+  try {
+    const r = await recordNotice(db, orderId, kind, "email", now);
+    recorded = r.ok;
+  } catch { recorded = false; }
+  return { ok: true, at: now, ...(recorded ? {} : { recorded: false }) };
+};
+
+// One test mail to the shop's own fixed address, at most LIMITS.testMailPerDay a day.
+export const sendTestMail = async (db, mail, now) => {
+  if (!mail.ready()) return fail("email_not_configured");
+  if (!(await hitRate(db, "notice:test:day", LIMITS.testMailPerDay, NOTICE_DAY_MS, now))) return fail("rate_limited");
+  const sent = await mail.send({ to: TEST_MAIL_TO, subject: "[NOVO MARKET] Test mail", text: testMailText(now) });
+  return sent.ok ? { ok: true } : mailFail(sent);
 };

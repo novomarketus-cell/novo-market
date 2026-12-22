@@ -16,6 +16,7 @@ const STATUS = {
   unauthorized: 401, forbidden: 403,
   not_found: 404, bad_promo: 404,
   rate_limited: 429, not_configured: 503,
+  email_not_configured: 503, email_failed: 502,
 };
 // Any other domain refusal (out_of_stock, total_changed, needs_review, not_payable, ...) is a conflict.
 export const statusOf = code => STATUS[code] ?? 409;
