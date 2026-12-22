@@ -63,6 +63,7 @@ const WIDE_TABS = [
   {k:"products",i:"🛍️",l:"상품"},
   {k:"categories",i:"📂",l:"카테고리"},
   {k:"promos",i:"🎟️",l:"프로모션"},
+  {k:"more",i:"☰",l:"더보기"},
 ];
 const SCREEN_TITLE = {today:"할 일",orders:"주문",inventory:"재고",products:"상품",categories:"카테고리",promos:"프로모션",more:"더보기"};
 
