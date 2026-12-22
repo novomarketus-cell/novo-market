@@ -226,3 +226,21 @@ test("bundle B: the deleted-orders record is closed to every browser, admin incl
     await assertFails(setDoc(doc(db, "deletedOrders/d2"), { x: 1 }));
   }
 });
+
+// Product change history: written and read only by the server, so no rule change. The browser is refused everything.
+test("product history: productChanges is closed to every browser, admin included; a product still reads publicly", async () => {
+  await seedLock();
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), "productChanges/c1"), { productId: "p1", at, by: "owner", fields: { price: { before: 1, after: 2 } }, revertedAt: null });
+  });
+  for (const role of Object.keys(ROLES)) {
+    const db = ROLES[role]().firestore();
+    await assertFails(getDoc(doc(db, "productChanges/c1")));
+    await assertFails(getDocs(collection(db, "productChanges")));
+    await assertFails(getDocs(query(collection(db, "productChanges"), where("productId", "==", "p1"))));
+    await assertFails(setDoc(doc(db, "productChanges/c2"), { x: 1 }));
+    await assertFails(updateDoc(doc(db, "productChanges/c1"), { revertedAt: null }));
+    await assertFails(deleteDoc(doc(db, "productChanges/c1")));
+  }
+  await assertSucceeds(getDoc(doc(ROLES.anon().firestore(), "products/p1")));
+});

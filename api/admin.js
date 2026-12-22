@@ -9,10 +9,14 @@
 //   archive   { orderId, archived: boolean }     -> {}
 //   deleteOrder { orderId }                      -> {}   (cancelled orders with no payment trace only)
 //   testMail  {}                                 -> { sent: true }  (always to the shop's own address)
+//   productSave    { productId, patch }          -> { changeId | null }  (product information, never stock)
+//   productHistory { productId?, limit? }        -> { changes: [{ id, productId, at, by, fields, revertedAt, revertOf }] }
+//   productRevert  { changeId }                  -> {}   (409 changed_since / already_reverted)
 import { getDb as defaultGetDb, getAdminAuth as defaultGetAuth } from "../server/firebaseAdmin.js";
 import { vercelHandler, reply, errorBody } from "../server/http.js";
 import { adminAction, adjustStock, applyTracking, setAdminNote, archiveOrder, deleteOrder, sendNotice, sendTestMail } from "../server/store.js";
 import { defaultMailer } from "../server/notices.js";
+import { saveProduct, listProductChanges, revertProductChange } from "../server/productHistory.js";
 
 // Token problems that mean "sign in again" (401). Anything else is re-thrown.
 const BAD_TOKEN = new Set([
@@ -41,6 +45,8 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer }) => 
   if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: errorBody("bad_input") };
 
   const db = getDb();
+  // Who goes on a product change record: the part of the account's email before the @, not the whole address.
+  const by = String(claims.email || "").split("@")[0] || claims.uid;
   switch (body.action) {
     case "order": {
       const r = await adminAction(db, body.orderId, body.orderAction, body.payload, now);
@@ -75,6 +81,18 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer }) => 
     case "testMail": {
       const r = await sendTestMail(db, mail, now);
       return r.ok ? { status: 200, body: { sent: true } } : reply(r);
+    }
+    case "productSave": {
+      const r = await saveProduct(db, { productId: body.productId, patch: body.patch }, now, by);
+      return r.ok ? { status: 200, body: { changeId: r.changeId } } : reply(r);
+    }
+    case "productHistory": {
+      const r = await listProductChanges(db, { productId: body.productId, limit: body.limit });
+      return r.ok ? { status: 200, body: { changes: r.changes } } : reply(r);
+    }
+    case "productRevert": {
+      const r = await revertProductChange(db, body.changeId, now, by);
+      return r.ok ? { status: 200, body: {} } : reply(r);
     }
     default:
       return { status: 400, body: errorBody("bad_action") };

@@ -30,7 +30,7 @@ const fail = (code, detail) => (detail === undefined ? { ok: false, code } : { o
 export const newToken = () => randomBytes(32).toString("base64url");
 
 // A string we can use as a Firestore document id. Anything else is treated as a document that does not exist.
-const safeId = id => typeof id === "string" && id.length > 0 && id.length <= 500 && !id.includes("/")
+export const safeId = id => typeof id === "string" && id.length > 0 && id.length <= 500 && !id.includes("/")
   && id !== "." && id !== ".." && !/^__.*__$/.test(id);
 
 // Stored order -> plain order for the planners (times in ms).
