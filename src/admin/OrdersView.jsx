@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { C, INP, BTN44, GHOST44 } from "./theme";
 import { Pill, LatePill, Segmented, useWide } from "./ui";
 import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, hasAnyNotice, TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt, paymentText, handWord, outsideIrvine } from "./adminLogic";
-import { toMs, ageText, errKo } from "../adminOrders";
+import { toMs, ageText, errKo, payDueMs } from "../adminOrders";
 import { AutoMailPill, AutoMailRows, MailOption } from "./AutoMail";
 import { MethodPicker, METHOD_ICON } from "./MethodPicker";
 import { RefundSection } from "./Refunds";
@@ -74,7 +74,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
     {cooking && !isShip(o) && o.status === "confirmed" && <button onClick={() => a.act(o, "deliver", `${o.orderNum} → ${handWord(o)} 완료`)} style={{ ...GHOST44, width: "100%" }}>{handWord(o) === "픽업" ? "📍" : methodIcon(o)} 바로 {handWord(o)} 완료</button>}
     {o.status === "pending_payment" && <div style={{ ...card, background: "#EEF0F3", border: "none", color: C.tLight, padding: 12, fontSize: 14 }}>손님이 아직 “I Paid”를 누르지 않았어요. ({toMs(o.createdAt) ? `${ageText(toMs(o.createdAt), now)} 전 주문` : "주문 시각 모름"})</div>}
     {(late || sLate) && <div style={{ ...card, background: C.dLight, borderColor: "#F3B8B2", padding: 12 }}>
-      <div style={{ ...lbl, color: C.danger }}>{late ? `입금 기한 지남 · 주문 후 ${ageText(toMs(o.createdAt), now)}` : `발송 지연 · 입금 확인 후 ${ageText(toMs(o.updatedAt), now)}`}</div>
+      <div style={{ ...lbl, color: C.danger }}>{late ? `입금 기한 지남 · 기한 ${fmtOrderAt(payDueMs(o), now)}` : `발송 지연 · 입금 확인 후 ${ageText(toMs(o.updatedAt), now)}`}</div>
       <button onClick={() => a.openMsg(o, late ? "pay" : "ship")} style={{ ...BTN44, width: "100%", background: C.danger }}>{late ? "💬 입금 안내 보내기" : "💬 발송 안내 보내기"}</button>
     </div>}
     {["pay", "ship"].some(k => noticesOf(o, k).length > 0) && <div>
@@ -160,13 +160,16 @@ function OrderCard({ o, now, a, open, onToggle, selMode, picked, onPick }) {
 }
 
 // props: orders, now, tab/setTab, meth/setMeth, q/setQ, openId/setOpenId, a (actions), onPack(), onBulk(ids), children (old panels above the list)
-export function OrdersList({ orders, now, tab, setTab, meth, setMeth, q, setQ, openId, setOpenId, a, onPack, onBulk, onPrep }) {
+export function OrdersList({ orders, now, tab, setTab, meth, setMeth, q, setQ, openId, setOpenId, a, onPack, onBulk, onPrep, inPanel }) {
   const [selMode, setSelMode] = useState(false);
   const barBottom = useWide() ? 8 : "calc(64px + env(safe-area-inset-bottom))"; // above the phone's bottom tab bar
   const [picked, setPicked] = useState({});
   const query = q.trim();
   const counts = Object.fromEntries(TABS.map(t => [t.k, orders.filter(o => inTab(o, t.k, now) && methodOk(o, meth)).length]));
-  const rows = (query ? orders.filter(o => methodOk(o, meth) && matchOrder(o, query)) : orders.filter(o => inTab(o, tab, now) && methodOk(o, meth))).sort(byNewest);
+  const found = (query ? orders.filter(o => methodOk(o, meth) && matchOrder(o, query)) : orders.filter(o => inTab(o, tab, now) && methodOk(o, meth))).sort(byNewest);
+  // While the clean-up panel above lists an order, the same order is not repeated below it (search still finds it).
+  const rows = !query && inPanel ? found.filter(o => !inPanel.has(o._docId)) : found;
+  const moved = found.length - rows.length;
   useEffect(() => { setSelMode(false); setPicked({}); }, [tab]);
   useEffect(() => { if (openId) { const el = document.getElementById(`o-${openId}`); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" }); } }, [openId, tab]);
   const pickedRows = rows.filter(o => picked[o._docId] && isCookingStatus(o));
@@ -190,7 +193,8 @@ export function OrdersList({ orders, now, tab, setTab, meth, setMeth, q, setQ, o
       {tab === "ship" && <button onClick={onPack} style={{ ...GHOST44, flex: 1 }}>🧾 포장 목록</button>}
       <button onClick={() => { setSelMode(!selMode); setPicked({}); }} style={{ ...GHOST44, flex: 1 }}>{selMode ? "선택 끝내기" : "☑️ 여러 건 선택"}</button>
     </div>}
-    {!rows.length && <div style={{ textAlign: "center", color: C.tLight, padding: "30px 0", fontSize: 14, lineHeight: 1.7 }}>{query ? "찾는 주문이 없어요." : tab === "arch" ? "보관한 주문이 없어요. 끝난 주문은 ‘더보기 → 보관’으로 여기에 모아 둘 수 있어요." : <>이 탭에는 주문이 없어요.<br />할 일을 다 끝냈어요 👏</>}</div>}
+    {moved > 0 && <div role="status" style={{ fontSize: 13, color: C.tLight, margin: "0 4px 10px", lineHeight: 1.5 }}>위 정리 목록에 있는 {moved}건은 여기서 뺐어요. 정리 목록을 닫으면 다시 보여요.</div>}
+    {!found.length && <div style={{ textAlign: "center", color: C.tLight, padding: "30px 0", fontSize: 14, lineHeight: 1.7 }}>{query ? "찾는 주문이 없어요." : tab === "arch" ? "보관한 주문이 없어요. 끝난 주문은 ‘더보기 → 보관’으로 여기에 모아 둘 수 있어요." : <>이 탭에는 주문이 없어요.<br />할 일을 다 끝냈어요 👏</>}</div>}
     {rows.map(o => <OrderCard key={o._docId || o.orderNum} o={o} now={now} a={a} open={openId === o._docId} onToggle={() => setOpenId(openId === o._docId ? null : o._docId)} selMode={selMode} picked={!!picked[o._docId]} onPick={id => setPicked(p => ({ ...p, [id]: !p[id] }))} />)}
     {selMode && <div style={{ position: "sticky", bottom: barBottom, background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14, padding: 10, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", boxShadow: "0 -4px 16px rgba(0,0,0,.08)", marginTop: 10 }}>
       <b style={{ flex: 1, minWidth: 70 }}>{pickedIds.length}건 선택</b>

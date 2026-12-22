@@ -27,11 +27,25 @@ test("sales: an evening order in LA counts today, unpaid and cancelled orders do
   assert.equal(s.weekRev, 80);
 });
 
-test("payment overdue after 72 hours, only when unpaid", () => {
-  assert.equal(isPayLate(ord({ status: "pending_payment", createdAt: NOW - 73 * H }), NOW), true);
-  assert.equal(isPayLate(ord({ status: "pending_payment", createdAt: NOW - 71 * H }), NOW), false);
-  assert.equal(isPayLate(ord({ status: "payment_submitted", createdAt: NOW - 99 * H }), NOW), false);
+test("payment deadline passed: payDeadline when the order has one (an extended one too)", () => {
+  const o = ord({ status: "pending_payment", createdAt: NOW - 100 * H, payDeadline: NOW - 1 });
+  assert.equal(isPayLate(o, NOW), true);
+  assert.equal(isPayLate({ ...o, payDeadline: NOW + 1 }, NOW), false);
+  assert.equal(isPayLate({ ...o, payDeadline: NOW }, NOW), false);
+  assert.equal(isPayLate({ ...o, payDeadline: NOW + 23 * H }, NOW), false); // "payment not found" gave 24 more hours
+  assert.equal(isPayLate({ ...o, payDeadline: { toMillis: () => NOW - 5 } }, NOW), true);
+});
+
+test("payment deadline passed: an old order without payDeadline gets 24 hours from the order", () => {
+  assert.equal(isPayLate(ord({ status: "pending_payment", createdAt: NOW - 25 * H }), NOW), true);
+  assert.equal(isPayLate(ord({ status: "pending_payment", createdAt: NOW - 23 * H }), NOW), false);
+  assert.equal(isPayLate(ord({ status: "pending_payment", createdAt: { seconds: (NOW - 25 * H) / 1000 } }), NOW), true);
   assert.equal(isPayLate(ord({ status: "pending_payment" }), NOW), false);
+});
+
+test("payment deadline passed: only while the order is unpaid", () => {
+  for (const status of ["payment_submitted", "confirmed", "preparing", "shipped", "delivered", "cancelled"])
+    assert.equal(isPayLate(ord({ status, createdAt: NOW - 99 * H, payDeadline: NOW - H }), NOW), false, status);
 });
 
 test("shipping delay after 48 hours, parcels only", () => {

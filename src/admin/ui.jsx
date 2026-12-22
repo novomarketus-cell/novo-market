@@ -16,6 +16,25 @@ export function useWide(min = 900) {
   return wide;
 }
 
+// Top and height of the visible part of the screen (the phone keyboard covers the rest; a fixed box does not know).
+export function useVisibleBox() {
+  const get = () => {
+    const v = typeof window !== "undefined" && window.visualViewport;
+    // pinch zoom also shrinks it: then keep the whole screen
+    return v && v.scale <= 1.01 ? { top: v.offsetTop, height: v.height } : { top: 0, height: "100%" };
+  };
+  const [box, setBox] = useState(get);
+  useEffect(() => {
+    const v = window.visualViewport;
+    if (!v) return;
+    const on = () => setBox(get());
+    v.addEventListener("resize", on);
+    v.addEventListener("scroll", on);
+    return () => { v.removeEventListener("resize", on); v.removeEventListener("scroll", on); };
+  }, []);
+  return box;
+}
+
 export const Pill = ({ status, children, bg, fg }) => {
   const p = PILL[status] || {};
   return <span style={{ display: "inline-flex", alignItems: "center", height: 22, padding: "0 9px", borderRadius: 11, fontSize: 12, fontWeight: 700, whiteSpace: "nowrap", background: bg || p.bg, color: fg || p.fg, textDecoration: status === "cancelled" ? "line-through" : "none" }}>{children || p.label}</span>;
@@ -51,11 +70,12 @@ export function Sheet({ children, onClose, label, wide }) {
 // ask = { title, body, ok, danger, onOk, big } from the dashboard.
 export function ConfirmSheet({ ask, onClose, wide }) {
   const [busy, setBusy] = useState(false);
+  const running = useRef(false); // two taps can arrive before the button is disabled
   // onOk may return { keep: true } after it swapped in the next question (the second "really delete?" step): then the sheet stays open.
-  const go = async () => { if (busy) return; setBusy(true); let keep = false; try { const r = await ask.onOk(); keep = !!(r && r.keep); } finally { setBusy(false); if (!keep) onClose(); } };
+  const go = async () => { if (running.current) return; running.current = true; setBusy(true); let keep = false; try { const r = await ask.onOk(); keep = !!(r && r.keep); } finally { running.current = false; setBusy(false); if (!keep) onClose(); } };
   return <Sheet onClose={onClose} label={ask.title} wide={wide}>
     <h3 style={{ margin: "0 0 6px", fontSize: 17 }}>{ask.title}</h3>
-    {ask.body && <div style={{ fontSize: 14, color: C.tLight, lineHeight: 1.5, marginBottom: 12 }}>{ask.body}</div>}
+    {ask.body && <div style={{ fontSize: 14, color: C.tLight, lineHeight: 1.5, marginBottom: 12, whiteSpace: "pre-line" }}>{ask.body}</div>}
     {ask.big && <div style={{ background: C.bg, borderRadius: 12, padding: "12px 14px", fontSize: 15, lineHeight: 1.6, marginBottom: 12 }}>{ask.big}</div>}
     <div style={{ display: "flex", gap: 8 }}>
       <button onClick={onClose} style={{ ...GHOST44, flex: 1 }}>{ask.cancel || "아니요"}</button>

@@ -44,7 +44,7 @@ export default function TodayView({ orders, products, now, sales, go }) {
       <Tile icon="📦" label="포장·발송할 주문" n={ship} onClick={() => go({ tab: "ship" })} />
       <Tile icon="🏪" label="픽업 준비" n={pick} onClick={() => go({ tab: "pickup" })} />
       <Tile icon="⚠️" label="재고 부족·품절" n={low} alert onClick={() => go({ screen: "inventory", low: true })} />
-      <Tile icon="💤" label="입금 기한 지남 (72시간)" n={pl} alert onClick={() => go({ tab: "paylate" })} />
+      <Tile icon="💤" label="입금 기한 지남" n={pl} alert onClick={() => go({ tab: "paylate" })} />
       <Tile icon="⏰" label="발송 지연 (48시간)" n={sl} alert onClick={() => go({ tab: "shiplate" })} />
     </div>
     <button onClick={() => go({ sub: "pack", tab: "ship" })} style={{ ...card, display: "flex", alignItems: "center", gap: 10, width: "100%", minHeight: 52, padding: "0 14px", fontWeight: 600, fontSize: 14, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}><span>🧾</span>포장 목록 보기<span style={{ marginLeft: "auto", color: C.tLight, fontWeight: 500 }}>{ship}건 →</span></button>

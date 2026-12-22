@@ -38,6 +38,8 @@ test("overdue means unpaid, holding stock and past the deadline", () => {
   assert.equal(isOverdue({ ...o, stockDeducted: undefined }, NOW), false);
   assert.equal(isOverdue({ ...o, status: "payment_submitted" }, NOW), false);
   assert.equal(isOverdue({ ...o, payDeadline: undefined }, NOW), false);
+  // late for the screens (createdAt + 24h) but not something the panel may cancel
+  assert.equal(isOverdue({ ...o, payDeadline: undefined, createdAt: NOW - 48 * 3600000 }, NOW), false);
   assert.equal(isOverdue({ ...o, payDeadline: { toMillis: () => NOW - 5 } }, NOW), true);
 });
 

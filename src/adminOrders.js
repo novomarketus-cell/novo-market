@@ -75,12 +75,23 @@ export const isActive = o => !!o && ACTIVE.includes(o.status);
 export const holdsStock = o => isActive(o) && o.stockDeducted === true;
 // Money not received yet and the stock is held for it: the order card says so. Paid orders are sold, not held.
 export const isUnpaidHold = o => !!o && (o.status === "pending_payment" || o.status === "payment_submitted") && o.stockDeducted === true;
-// Unpaid, holding stock, and past the payment deadline.
-export const isOverdue = (o, now) => {
-  if (!o || o.status !== "pending_payment" || o.stockDeducted !== true) return false;
-  const d = toMs(o.payDeadline);
+// The payment window the customer is told (server/lifecycle.js PAY_WINDOW_MS).
+const PAY_WINDOW_MS = 86400000;
+// The order's deadline; only an old order without one gets createdAt + the window. null = unknown.
+export const payDueMs = o => {
+  const d = toMs(o && o.payDeadline);
+  if (d != null) return d;
+  const c = toMs(o && o.createdAt);
+  return c == null ? null : c + PAY_WINDOW_MS;
+};
+// "입금 기한 지남": the one rule for every admin screen.
+export const isPayLate = (o, now) => {
+  if (!o || o.status !== "pending_payment") return false;
+  const d = payDueMs(o);
   return d != null && now > d;
 };
+// The ones the clean-up panel can cancel: late, holding stock, with a deadline on the order.
+export const isOverdue = (o, now) => isPayLate(o, now) && o.stockDeducted === true && toMs(o.payDeadline) != null;
 // Active but not known to hold stock: the owner decides (old orders have no stockDeducted at all).
 export const needsCleanup = o => isActive(o) && o.stockDeducted !== true;
 export const cleanupKind = o => (o.stockDeducted === false ? "no" : "unknown");

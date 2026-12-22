@@ -1,12 +1,11 @@
 // Pure helpers for the admin screens (today, orders, packing, stock, bulk shipping, customer messages).
 // No React, no Firebase: everything takes plain order / product objects. America/Los_Angeles is the shop's clock.
-import { toMs } from "../adminOrders.js";
+import { toMs, isPayLate } from "../adminOrders.js";
 import { fulfillMethodOf, originalMethod } from "../fulfill.js";
 import { allRefunds, refundedTotal } from "../refunds.js";
 
 const TZ = "America/Los_Angeles";
 const HOUR = 3600000;
-export const PAY_LATE_H = 72;   // no payment this many hours after the order
 export const SHIP_LATE_H = 48;  // not shipped this many hours after the payment was confirmed
 export const LOW_STOCK = 5;
 
@@ -68,11 +67,7 @@ export const outsideIrvine = o => {
 };
 export const isCookingStatus = o => !!o && (o.status === "confirmed" || o.status === "preparing");
 
-export const isPayLate = (o, now) => {
-  if (!o || o.status !== "pending_payment") return false;
-  const c = toMs(o.createdAt);
-  return c != null && now - c > PAY_LATE_H * HOUR;
-};
+export { isPayLate };
 // There is no "payment confirmed at" field on the order; updatedAt is the last change (confirm, prepare or tracking), so a late order can show up a little later than it is. Never earlier.
 export const confirmedAtMs = o => toMs(o && o.updatedAt);
 export const isShipLate = (o, now) => {
