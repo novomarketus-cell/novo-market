@@ -5,6 +5,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { pdfModel, makePdf, drawable } from "../server/orderPdf.js";
 import { canMakePdf, pdfFileName } from "../src/orderPdfRules.js";
+import { withConfirmedAt } from "../server/orderFiles.js";
+import { LOGO_JPEG } from "../server/logo.js";
 
 const NOW = Date.UTC(2026, 11, 22, 18, 0);
 const FREE = ["ZZNAME", "ZZSTREET", "ZZCITY", "ZZGATE", "ZZSENDER", "zz_ig", "ZZNOTE", "ZZPHONE", "zz@example.test", "ZZCODE"];
@@ -102,4 +104,55 @@ test("no page code imports the PDF library, and the fonts are deployed with the 
     assert.ok(!/from\s+["'](pdfkit|fontkit)|server\/orderPdf|import\(["']pdfkit/.test(readFileSync(new URL(f, dir), "utf8")), f);
   const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
   assert.equal(config.functions["api/*.js"].includeFiles, "server/fonts/**");
+});
+
+const paymentLine = o => pdfModel("receipt", o, NOW).meta.find(l => /^(결제|Payment)|입금 확인/.test(l));
+const DAY = Date.UTC(2026, 11, 21, 7, 30); // Dec 20, 11:30 PM Pacific
+
+test("receipt payment line: method and the Pacific day it was confirmed, whatever is known", () => {
+  assert.equal(paymentLine(paid({ paymentMethod: "zelle", confirmedAt: DAY })), "결제: Zelle · 12월 20일 입금 확인");
+  assert.equal(paymentLine(paid({ paymentMethod: "venmo", confirmedAt: DAY, lang: "en" })), "Payment: Venmo, received Dec 20");
+  assert.equal(paymentLine(paid({ confirmedAt: DAY })), "12월 20일 입금 확인");
+  assert.equal(paymentLine(paid({ confirmedAt: DAY, lang: "en" })), "Payment received Dec 20");
+  assert.equal(paymentLine(paid({ paymentMethod: "cash" })), "결제: Cash · 입금 확인");
+  assert.equal(paymentLine(paid({ paymentMethod: "zelle", lang: "en" })), "Payment: Zelle, received");
+  assert.equal(paymentLine(paid()), undefined);
+  assert.equal(paymentLine(paid({ paymentMethod: "something" })), undefined);
+  assert.ok(!all(pdfModel("receipt", paid({ paymentMethod: "zelle", confirmedAt: DAY }), NOW)).includes("ZZSENDER"));
+  assert.ok(!all(pdfModel("order", order({ paymentMethod: "zelle", confirmedAt: DAY }), NOW)).includes("입금 확인"));
+});
+
+// A stand-in for db.doc(`orders/x`).collection("events").get().
+const eventsDb = get => ({ doc: () => ({ collection: () => ({ get }) }) });
+const rows = list => async () => ({ docs: list.map(e => ({ data: () => e })) });
+
+test("the confirmation day is the newest confirm or revive event; without one, or unreadable, there is none", async () => {
+  const at = ms => ({ toMillis: () => ms });
+  const read = get => withConfirmedAt(eventsDb(get), "x", "receipt", paid(), 50);
+  const events = [{ type: "revive", at: at(3000) }, { type: "confirm", at: at(1000) }, { type: "ship", at: at(9000) }];
+  assert.equal((await read(rows(events))).confirmedAt, 3000);
+  assert.equal((await read(rows([{ type: "paid", at: at(1) }]))).confirmedAt, undefined);
+  for (const broken of [async () => { throw new Error("down"); }, () => new Promise(() => {})]) {
+    const o = await read(broken);
+    assert.equal(o.orderNum, "NM-1234");
+    assert.equal(o.confirmedAt, undefined);
+  }
+  const form = await withConfirmedAt(eventsDb(() => assert.fail("an order form needs no events")), "x", "order", order(), 50);
+  assert.equal(form.confirmedAt, undefined);
+});
+
+test("the server's logo is the customer page's logo", () => {
+  const page = readFileSync(new URL("../src/novo-market-v2.jsx", import.meta.url), "utf8");
+  assert.equal(LOGO_JPEG, page.match(/NOVO_LOGO = "data:image\/jpeg;base64,([^"]+)"/)[1]);
+});
+
+test("both PDFs carry the logo; one that cannot be read or drawn is left out", async () => {
+  const hasImage = buf => buf.toString("latin1").includes("/Subtype /Image");
+  for (const [kind, o] of [["order", order()], ["receipt", paid()]]) assert.ok(hasImage(await makePdf(kind, o, NOW)), kind);
+  const bad = [async () => { throw new Error("missing"); }, async () => "bm90IGFuIGltYWdl", async () => undefined];
+  for (const logo of bad) {
+    const buf = await makePdf("receipt", paid(), NOW, { logo });
+    assert.equal(buf.subarray(0, 5).toString(), "%PDF-");
+    assert.ok(!hasImage(buf));
+  }
 });

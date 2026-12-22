@@ -159,3 +159,15 @@ test("deleting an order for good removes its PDFs", async () => {
   assert.equal((await admin({ action: "deleteOrder", orderId: o.id })).status, 200);
   assert.equal((await files(o.id)).length, 0);
 });
+
+test("the receipt is made with the day the payment was confirmed, mailed and downloaded alike; none for an old order", async () => {
+  const seen = [];
+  h = handlers({ pdf: { make: async (kind, order) => { seen.push(order.confirmedAt); return Buffer.from("%PDF-test"); } } });
+  const id = await paidOrder({ status: "payment_submitted" });
+  const before = Date.now();
+  await admin({ action: "order", orderId: id, orderAction: "confirm" });
+  assert.ok(seen[0] >= before && seen[0] <= Date.now(), String(seen[0]));
+  const old = await paidOrder();
+  assert.equal((await admin({ action: "resendMail", orderId: old, type: "receipt" })).status, 200);
+  assert.equal(seen[1], undefined);
+});

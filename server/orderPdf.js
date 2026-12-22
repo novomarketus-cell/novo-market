@@ -19,6 +19,17 @@ const METHOD_NAME = {
   en: { delivery: "Parcel", irvine: "Drop-off by us", buena_park: "Pickup in Buena Park" },
 };
 
+// "결제: Zelle · 12월 22일 입금 확인", with what is known; null when neither the method nor the day is.
+const PAID_WITH = { ...METHOD_LABEL, cash: "Cash" };
+const paymentLine = (o, en) => {
+  const method = PAID_WITH[o.paymentMethod];
+  const day = o.confirmedAt ? dayOnly(o.confirmedAt, en) : null;
+  if (!method && !day) return null;
+  if (en) return [method ? `Payment: ${method}, received` : "Payment received", day].filter(Boolean).join(" ");
+  const seen = day ? `${day} 입금 확인` : "입금 확인";
+  return method ? `결제: ${method} · ${seen}` : seen;
+};
+
 // -> { title, meta: [..], head: [4 column names], rows: [[name, qty, price, amount]], sums: [[label, value, strong?]], sections: [{ title, lines }] }
 export const pdfModel = (kind, o, now) => {
   const en = o.lang === "en";
@@ -68,6 +79,8 @@ export const pdfModel = (kind, o, now) => {
   }
 
   const meta = [`${en ? "Order number" : "주문번호"}: ${id}`, `${en ? "Made" : "만든 날짜"}: ${pacificTime(now, en)}`];
+  const paidLine = receipt ? paymentLine(o, en) : null;
+  if (paidLine) meta.push(paidLine);
   if (receipt && o.status === "cancelled") meta.push(en ? "This order was cancelled." : "취소된 주문이에요.");
   return {
     title: receipt ? (en ? "Receipt" : "영수증") : en ? "Order form" : "주문서",
@@ -97,7 +110,19 @@ const WIDTH = 612 - PAGE.margin * 2;
 const BOTTOM = 792 - PAGE.margin;
 const COLS = [WIDTH - 210, 40, 80, 90]; // item, qty, price, amount
 
-const draw = (doc, m) => {
+// The logo is a square picture with a wide white margin; this is where the drawing sits in it (of 480 px).
+const LOGO = { px: 480, left: 97, top: 68, width: 288, height: 340, box: 84 };
+const loadLogo = async () => (await import("./logo.js")).LOGO_JPEG;
+
+// -> the opened picture, or null: the PDF is then made without it.
+const openLogo = async (doc, load) => {
+  try { return doc.openImage(Buffer.from(await load(), "base64")); } catch (e) {
+    console.error("order pdf logo:", e?.code || e?.name || typeof e);
+    return null;
+  }
+};
+
+const draw = (doc, m, logo) => {
   const clean = text => drawable(text, cp => doc._font.font.hasGlyphForCodePoint(cp));
   const x0 = PAGE.margin;
   let y = PAGE.margin;
@@ -125,7 +150,19 @@ const draw = (doc, m) => {
     }), style);
   };
 
-  row([["NOVO MARKET", x0, WIDTH]], { font: "bold", size: 13, color: C.pri, gap: 8 });
+  // The mark at the left margin with the green name beside it; without the mark, the name alone.
+  const header = () => {
+    const name = { font: "bold", size: 13, color: C.pri, gap: 8 };
+    if (!logo) return row([["NOVO MARKET", x0, WIDTH]], name);
+    const k = LOGO.box / LOGO.px;
+    const [w, h] = [LOGO.width * k, LOGO.height * k];
+    doc.image(logo, x0 - LOGO.left * k, y - LOGO.top * k, { width: LOGO.box });
+    const top = y;
+    y += (h - 16) / 2;
+    row([["NOVO MARKET", x0 + w + 12, WIDTH - w - 12]], name);
+    y = top + h + 16;
+  };
+  header();
   row([[m.title, x0, WIDTH]], { font: "bold", size: 24, gap: 8 });
   for (const line of m.meta) row([[line, x0, WIDTH]], { color: C.sub, gap: 2 });
   y += 14;
@@ -148,20 +185,19 @@ const draw = (doc, m) => {
 };
 
 // order: a plain order (times in ms). -> Buffer
-export const makePdf = (kind, order, now) => new Promise((resolve, reject) => {
-  try {
-    const m = pdfModel(kind, order, now);
-    // font: null keeps pdfkit from loading its built-in Helvetica.
-    const doc = new PDFDocument({ ...PAGE, font: null, info: { Title: `NOVO MARKET ${oneLine(order.orderNum)}`, Author: "NOVO MARKET", CreationDate: new Date(now) } });
-    const chunks = [];
+export const makePdf = async (kind, order, now, { logo = loadLogo } = {}) => {
+  const m = pdfModel(kind, order, now);
+  // font: null keeps pdfkit from loading its built-in Helvetica.
+  const doc = new PDFDocument({ ...PAGE, font: null, info: { Title: `NOVO MARKET ${oneLine(order.orderNum)}`, Author: "NOVO MARKET", CreationDate: new Date(now) } });
+  const chunks = [];
+  const done = new Promise((resolve, reject) => {
     doc.on("data", c => chunks.push(c));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
-    doc.registerFont("regular", FONTS.regular);
-    doc.registerFont("bold", FONTS.bold);
-    draw(doc, m);
-    doc.end();
-  } catch (e) {
-    reject(e);
-  }
-});
+  });
+  doc.registerFont("regular", FONTS.regular);
+  doc.registerFont("bold", FONTS.bold);
+  draw(doc, m, await openLogo(doc, logo));
+  doc.end();
+  return done;
+};

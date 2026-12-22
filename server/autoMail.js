@@ -6,7 +6,7 @@
 // (firestore.rules closes it); the admin page goes through /api/admin.
 import { autoMailContent, sampleOrder } from "./mailTemplates.js";
 import { validEmail } from "./notices.js";
-import { makeOrderPdf, savePdf } from "./orderFiles.js";
+import { makeOrderPdf, savePdf, withConfirmedAt } from "./orderFiles.js";
 import { PDF_KINDS, pdfFileName } from "../src/orderPdfRules.js";
 import { safeId } from "./store.js";
 import { ratesInTx, LIMITS, ALL_MAIL_KEY } from "./rateLimit.js";
@@ -109,7 +109,7 @@ const send = async (db, mail, { orderId, type, refundId, manual = false, outOfTi
   const claimed = await claim(db, ref, mail, { type, refundId, manual, outOfTime }, now);
   if (!claimed.ok) return claimed;
   const { make = makeOrderPdf, save = savePdf, timeoutMs: pdfMs = PDF_TIMEOUT_MS } = pdf;
-  const bytes = PDF_KINDS.includes(type) ? await extra(() => make(type, claimed.order, now), pdfMs) : null;
+  const bytes = PDF_KINDS.includes(type) ? await extra(async () => make(type, await withConfirmedAt(db, orderId, type, claimed.order), now), pdfMs) : null;
   let sent;
   try {
     const { subject, text } = autoMailContent(type, claimed.order, claimed.order.refunds?.find(r => r.id === refundId));

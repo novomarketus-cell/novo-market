@@ -11,6 +11,28 @@ const MAX_BYTES = 900 * 1024;         // a Firestore document holds 1 MB
 const fail = code => ({ ok: false, code });
 const millis = t => (t && typeof t.toMillis === "function" ? t.toMillis() : t);
 
+// A receipt says on which day the payment was confirmed: the newest "confirm" or "revive" event of the order.
+// -> the order with confirmedAt (ms) set, or as it is when there is no such event or it cannot be read in time.
+const EVENTS_TIMEOUT_MS = 600;
+export const withConfirmedAt = async (db, orderId, kind, order, timeoutMs = EVENTS_TIMEOUT_MS) => {
+  if (kind !== "receipt") return order;
+  let timer;
+  try {
+    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), timeoutMs); });
+    const snap = await Promise.race([db.doc(`orders/${orderId}`).collection("events").get(), late]);
+    const days = snap.docs.map(d => d.data())
+      .filter(e => e.type === "confirm" || e.type === "revive")
+      .map(e => millis(e.at))
+      .filter(Number.isFinite);
+    return days.length ? { ...order, confirmedAt: Math.max(...days) } : order;
+  } catch (e) {
+    console.error("order pdf events:", e?.code || e?.name || typeof e);
+    return order;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 // The PDF code is loaded only when needed (./orderPdf.js).
 export const makeOrderPdf = async (kind, order, now) => (await import("./orderPdf.js")).makePdf(kind, order, now);
 
@@ -54,7 +76,7 @@ export const adminPdf = async (db, { orderId, kind, fresh } = {}, now) => {
   if (!canMakePdf(order, kind)) return fail("no_pdf");
   let bytes;
   try {
-    bytes = await makeOrderPdf(kind, order, now);
+    bytes = await makeOrderPdf(kind, await withConfirmedAt(db, orderId, kind, order), now);
   } catch (e) {
     console.error("order pdf:", e?.code || e?.name || typeof e);
     return fail("pdf_failed");
