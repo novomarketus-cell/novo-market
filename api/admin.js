@@ -1,6 +1,8 @@
 // POST /api/admin — the owner's endpoint. Header: Authorization: Bearer <Firebase ID token>, and the
 // account must carry the custom claim admin === true (no token or a bad one: 401; not an admin: 403).
 // Body: { action, ... }.
+//   siteStatus {}                              -> { open }   (is the shop open to customers)
+//   siteSet    { open: boolean }               -> { open }   (false until the owner opens it)
 //   order     { orderId, orderAction, payload? } -> {} (reissueLink: { token })
 //   stock     { productId, variant?, delta }     -> { stock }
 //   tracking  { rows: [{ orderNum, trackingNum }] } -> { matched, skipped }
@@ -10,7 +12,8 @@
 //   deleteOrder { orderId }                      -> {}   (cancelled orders with no payment trace only)
 //   testMail  {}                                 -> { sent: true }  (always to the shop's own address)
 import { getDb as defaultGetDb, getAdminAuth as defaultGetAuth } from "../server/firebaseAdmin.js";
-import { vercelHandler, reply, errorBody } from "../server/http.js";
+import { vercelHandler, reply, errorBody, bearer } from "../server/http.js";
+import { readSiteOpen, setSiteOpen } from "../server/siteState.js";
 import { adminAction, adjustStock, applyTracking, setAdminNote, archiveOrder, deleteOrder, sendNotice, sendTestMail } from "../server/store.js";
 import { defaultMailer } from "../server/notices.js";
 
@@ -19,11 +22,6 @@ const BAD_TOKEN = new Set([
   "auth/id-token-revoked", "auth/user-disabled", "auth/id-token-expired", "auth/user-not-found",
   "auth/argument-error", "auth/invalid-id-token",
 ]);
-
-const bearer = headers => {
-  const m = /^Bearer\s+(\S+)$/i.exec(String(headers?.authorization || "").trim());
-  return m ? m[1] : null;
-};
 
 export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer }) => async ({ body, headers, now }) => {
   const idToken = bearer(headers);
@@ -42,6 +40,13 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer }) => 
 
   const db = getDb();
   switch (body.action) {
+    case "siteStatus":
+      return { status: 200, body: { open: await readSiteOpen(db) } };
+    case "siteSet": {
+      if (typeof body.open !== "boolean") return { status: 400, body: errorBody("bad_input") };
+      await setSiteOpen(db, body.open, now);
+      return { status: 200, body: { open: body.open } };
+    }
     case "order": {
       const r = await adminAction(db, body.orderId, body.orderAction, body.payload, now);
       if (!r.ok) return reply(r);

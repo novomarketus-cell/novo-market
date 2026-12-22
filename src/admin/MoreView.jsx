@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import SiteCard from "./SiteCard";
 import { C, BTN44 } from "./theme";
 import { errKo } from "../adminOrders";
 
@@ -17,6 +18,7 @@ export default function MoreView({ go, onLogout, onTestMail }) {
     finally { setBusy(false); }
   };
   return <div>
+    <SiteCard />
     <button style={row} onClick={() => go("categories")}><span>📂</span>카테고리<span style={{ marginLeft: "auto", color: C.tLight }}>›</span></button>
     <button style={row} onClick={() => go("promos")}><span>🎟️</span>프로모션<span style={{ marginLeft: "auto", color: C.tLight }}>›</span></button>
     <div style={{ background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14, padding: 14, marginBottom: 8 }}>

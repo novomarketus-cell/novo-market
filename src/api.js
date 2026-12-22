@@ -15,6 +15,15 @@ export class ApiError extends Error {
 let adminTokenSource = null;
 export const setAdminTokenSource = fn => { adminTokenSource = fn; };
 
+// The customer page's token getter (setVisitorTokenSource(getAdminIdToken)): while the shop is closed, the server
+// takes orders only from a signed-in admin. Without a token the call goes out as an ordinary customer's.
+let visitorTokenSource = null;
+export const setVisitorTokenSource = fn => { visitorTokenSource = fn; };
+
+// Called when the server refuses a customer call because the shop is closed. Returns an unsubscribe function.
+const closedListeners = new Set();
+export const onSiteClosed = fn => { closedListeners.add(fn); return () => closedListeners.delete(fn); };
+
 const TIMEOUT_MS = 20000;
 
 const post = async (path, body, idToken) => {
@@ -36,8 +45,17 @@ const post = async (path, body, idToken) => {
   return data;
 };
 
-// action: create | get | paid | edit | cancel | promo
-export const orderApi = (action, payload = {}) => post("/api/order", { ...payload, action });
+// action: create | get | paid | edit | cancel | promo | site
+export const orderApi = async (action, payload = {}) => {
+  let token = null;
+  try { if (visitorTokenSource) token = await visitorTokenSource(); } catch { /* goes out without it */ }
+  try {
+    return await post("/api/order", { ...payload, action }, token);
+  } catch (e) {
+    if (e.code === "site_closed") closedListeners.forEach(fn => fn());
+    throw e;
+  }
+};
 
 // action: order | stock | tracking
 export const adminApi = async (action, payload = {}) => {
@@ -53,3 +71,5 @@ export const adminSendNotice = (orderId, { kind, method, body }) => adminApi("no
 export const adminArchiveOrder = (orderId, archived) => adminApi("archive", { orderId, archived: !!archived });
 export const adminDeleteOrder = orderId => adminApi("deleteOrder", { orderId });
 export const adminTestMail = () => adminApi("testMail");
+export const adminSiteStatus = () => adminApi("siteStatus");
+export const adminSetSite = open => adminApi("siteSet", { open });

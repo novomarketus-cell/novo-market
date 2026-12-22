@@ -9,7 +9,7 @@ import { handle as orderHandle, createOrderHandler } from "../../api/order.js";
 import orderDefault from "../../api/order.js";
 import { handle as adminHandle } from "../../api/admin.js";
 import {
-  requireEmulators, db, clearFirestore, seedProduct, stockOf, valid, seedOrder, idTokenFor, orderByToken,
+  requireEmulators, db, clearFirestore, seedProduct, stockOf, valid, seedOrder, idTokenFor, orderByToken, openSite,
 } from "./helpers.js";
 
 const PASSWORD = "test-only-123";
@@ -38,6 +38,7 @@ before(async () => {
 after(() => new Promise(r => server.close(r)));
 beforeEach(async () => {
   await clearFirestore();
+  await openSite();
   await seedProduct("puff", { price: 20, stock: 50 });
 });
 

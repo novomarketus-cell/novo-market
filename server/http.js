@@ -13,13 +13,19 @@ export const clientIp = headers => {
 
 const STATUS = {
   bad_input: 400, bad_action: 400,
-  unauthorized: 401, forbidden: 403,
+  unauthorized: 401, forbidden: 403, site_closed: 403,
   not_found: 404, bad_promo: 404,
   rate_limited: 429, not_configured: 503,
   email_not_configured: 503, email_failed: 502,
 };
 // Any other domain refusal (out_of_stock, total_changed, needs_review, not_payable, ...) is a conflict.
 export const statusOf = code => STATUS[code] ?? 409;
+
+// The token of an "Authorization: Bearer <token>" header, or null.
+export const bearer = headers => {
+  const m = /^Bearer\s+(\S+)$/i.exec(String(headers?.authorization || "").trim());
+  return m ? m[1] : null;
+};
 
 export const errorBody = (code, detail) => (detail === undefined ? { error: code } : { error: code, detail });
 

@@ -1,9 +1,9 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { orderApi, adminApi, ApiError, setAdminTokenSource } from "../src/api.js";
+import { orderApi, adminApi, ApiError, setAdminTokenSource, setVisitorTokenSource, onSiteClosed, adminSiteStatus, adminSetSite } from "../src/api.js";
 
 const realFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = realFetch; setAdminTokenSource(null); });
+afterEach(() => { globalThis.fetch = realFetch; setAdminTokenSource(null); setVisitorTokenSource(null); });
 const fakeFetch = (status, body, seen = []) => {
   globalThis.fetch = async (url, init) => {
     seen.push({ url, init });
@@ -50,4 +50,39 @@ test("adminApi without a signed-in user rejects with unauthorized and sends noth
   const seen = fakeFetch(200, {});
   await assert.rejects(adminApi("stock", {}), e => e instanceof ApiError && e.code === "unauthorized");
   assert.equal(seen.length, 0);
+});
+
+test("orderApi adds the signed-in token when there is one, and none when there is not or it fails", async () => {
+  const seen = fakeFetch(200, { open: false });
+  setVisitorTokenSource(async () => "admin-token-1");
+  await orderApi("site");
+  assert.equal(seen[0].init.headers.authorization, "Bearer admin-token-1");
+  setVisitorTokenSource(async () => null);
+  await orderApi("site");
+  assert.equal(seen[1].init.headers.authorization, undefined);
+  setVisitorTokenSource(async () => { throw new Error("offline"); });
+  await orderApi("site");
+  assert.equal(seen[2].init.headers.authorization, undefined);
+});
+
+test("a site_closed refusal tells the page, other refusals do not", async () => {
+  let closed = 0;
+  const off = onSiteClosed(() => { closed += 1; });
+  fakeFetch(409, { error: "out_of_stock" });
+  await assert.rejects(orderApi("create", {}));
+  assert.equal(closed, 0);
+  fakeFetch(403, { error: "site_closed" });
+  await assert.rejects(orderApi("create", {}), e => e.code === "site_closed");
+  assert.equal(closed, 1);
+  off();
+  await assert.rejects(orderApi("create", {}));
+  assert.equal(closed, 1);
+});
+
+test("the admin site helpers post siteStatus and siteSet", async () => {
+  setAdminTokenSource(async () => "id-token-1");
+  const seen = fakeFetch(200, { open: true });
+  await adminSiteStatus();
+  await adminSetSite(false);
+  assert.deepEqual(seen.map(s => JSON.parse(s.init.body)), [{ action: "siteStatus" }, { action: "siteSet", open: false }]);
 });
