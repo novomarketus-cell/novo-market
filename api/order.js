@@ -14,6 +14,8 @@ import { vercelHandler, reply, errorBody, bearer } from "../server/http.js";
 import { isSiteOpen } from "../server/siteState.js";
 import { hitRate, HOUR, LIMITS } from "../server/rateLimit.js";
 import { createOrder, getView, customerAction, checkPromo } from "../server/store.js";
+import { defaultMailer } from "../server/notices.js";
+import { autoSend } from "../server/autoMail.js";
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const NOT_FOUND = () => ({ status: 404, body: errorBody("not_found") });
@@ -31,7 +33,7 @@ const isAdminRequest = async (headers, getAuth) => {
   }
 };
 
-export const createOrderHandler = ({ getDb, getAuth = defaultGetAuth }) => async ({ body, headers, ip, now }) => {
+export const createOrderHandler = ({ getDb, getAuth = defaultGetAuth, mail = defaultMailer, mailTiming }) => async ({ body, headers, ip, now }) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: errorBody("bad_input") };
   const { action } = body;
   // A malformed token gets the same answer as an unknown one, without touching the database.
@@ -46,6 +48,8 @@ export const createOrderHandler = ({ getDb, getAuth = defaultGetAuth }) => async
     case "create": {
       const { action: _a, ...raw } = body;
       const r = await createOrder(db, raw, { now, ip });
+      // The order is saved; the order mail cannot change the answer (autoSend never throws).
+      if (r.ok) await autoSend(db, mail, { orderId: r.orderId, type: "order" }, now, mailTiming);
       return r.ok ? { status: 200, body: { token: r.token, view: r.view } } : reply(r);
     }
     case "get": {

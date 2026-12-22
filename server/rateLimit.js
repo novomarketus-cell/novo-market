@@ -10,7 +10,12 @@ export const LIMITS = {
   promoPerIp: 30,     // promo lookups per IP per hour
   noticePerDay: 80,   // customer notice mails per 24 hours, all orders together (the free Resend plan allows 100 a day)
   testMailPerDay: 5,  // test mails to the shop's own address per 24 hours
+  mailPerDay: 95,     // every mail together (notices, automatic, test) per 24 hours
+  orderMailPerDay: 60, // automatic order mails: a stranger can cause them, so receipts and shipping mails keep room
+  orderMailPerTo: 3,  // automatic order mails to one address per 24 hours
 };
+
+export const ALL_MAIL_KEY = "mail:all:day"; // one counter for every mail the shop sends
 
 const docId = key => createHash("sha256").update(String(key)).digest("hex");
 
@@ -28,6 +33,20 @@ export const rateInTx = async (tx, db, key, limit, windowMs, now) => {
       : tx.update(ref, { count: d.count + 1 })),
   };
 };
+
+// Several counters at once, inside a transaction: all of them must have room, and only then is each counted by commit().
+// limits: [[key, limit]], sharing one window.
+export const ratesInTx = async (tx, db, limits, windowMs, now) => {
+  const all = [];
+  for (const [key, limit] of limits) all.push(await rateInTx(tx, db, key, limit, windowMs, now));
+  return { allowed: all.every(r => r.allowed), commit: () => all.forEach(r => r.commit()) };
+};
+
+export const hitRates = (db, limits, windowMs, now) => db.runTransaction(async tx => {
+  const r = await ratesInTx(tx, db, limits, windowMs, now);
+  if (r.allowed) r.commit();
+  return r.allowed;
+});
 
 // Counts every call: true = allowed (and counted), false = over the limit (not counted).
 export const hitRate = (db, key, limit, windowMs, now) => db.runTransaction(async tx => {

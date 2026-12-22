@@ -3,6 +3,7 @@ import { C, INP, BTN44, GHOST44 } from "./theme";
 import { Pill, LatePill, useWide } from "./ui";
 import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, hasAnyNotice, TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt } from "./adminLogic";
 import { toMs, ageText, errKo } from "../adminOrders";
+import { AutoMailPill, AutoMailRows } from "./AutoMail";
 
 const card = { background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14 };
 const lbl = { fontSize: 11, fontWeight: 700, color: C.tLight, marginBottom: 6, letterSpacing: ".03em" };
@@ -73,6 +74,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
         {["pay", "ship"].flatMap(k => noticesOf(o, k)).sort((x, y) => (toMs(x.at) || 0) - (toMs(y.at) || 0)).map((n, i) => <div key={i}>✉️ {noticeLine(n, now)}</div>)}
       </div>
     </div>}
+    <AutoMailRows o={o} now={now} />
     <div>
       <div style={lbl}>연락처 · 배송</div>
       {fmtOrderAt(o.createdAt, now) && <KV icon="🕒">주문 {fmtOrderAt(o.createdAt, now)}</KV>}
@@ -130,6 +132,7 @@ function OrderCard({ o, now, a, open, onToggle, selMode, picked, onPick }) {
         <div style={{ fontWeight: 700, fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{(o.customer && o.customer.name) || "(이름 없음)"}</div>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 3, fontSize: 12, color: C.tLight }}>
           <span>{o.orderNum}</span><span>{methodIcon(o)}</span><Pill status={o.status} />{late && <LatePill>입금 기한 지남</LatePill>}{sLate && <LatePill>발송 지연</LatePill>}{hasAnyNotice(o) && <Pill bg="#E8F0EB" fg="#1E7D46">✉️ 안내 보냄</Pill>}{o.archived && <Pill bg="#EEF0F3" fg="#6B7587">보관</Pill>}
+          <AutoMailPill o={o} now={now} />
           {o.paymentStatus === "refund_needed" && <LatePill>환불 필요</LatePill>}
         </div>
         {fmtOrderAt(o.createdAt, now) && <div style={{ marginTop: 2, fontSize: 12, color: C.tLight }}>{fmtOrderAt(o.createdAt, now)}</div>}

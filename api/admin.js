@@ -14,12 +14,19 @@
 //   productSave    { productId, patch }          -> { changeId | null }  (product information, never stock)
 //   productHistory { productId?, limit? }        -> { changes: [{ id, productId, at, by, fields, revertedAt, revertOf }] }
 //   productRevert  { changeId }                  -> {}   (409 changed_since / already_reverted)
+//   mailSettings    {}                           -> { enabled, ready }
+//   setMailSettings { enabled: boolean }         -> { enabled }
+//   mailPreview     { type: order|receipt|shipped, lang: ko|en, method? } -> { subject, text }  (a made-up order)
+//   resendMail      { orderId, type }            -> { sent: true, at }
+// confirm / revive (receipt), ship and tracking (shipping mail) also send the automatic mail after the change is
+// saved. A mail that fails never changes their answer; it is recorded on the order (../server/autoMail.js).
 import { getDb as defaultGetDb, getAdminAuth as defaultGetAuth } from "../server/firebaseAdmin.js";
 import { vercelHandler, reply, errorBody, bearer } from "../server/http.js";
 import { readSiteOpen, setSiteOpen } from "../server/siteState.js";
 import { adminAction, adjustStock, applyTracking, setAdminNote, archiveOrder, deleteOrder, sendNotice, sendTestMail } from "../server/store.js";
 import { defaultMailer } from "../server/notices.js";
 import { saveProduct, listProductChanges, revertProductChange } from "../server/productHistory.js";
+import { autoSend, autoSendBatch, resendMail, getMailSettings, setMailSettings, previewMail } from "../server/autoMail.js";
 
 // Token problems that mean "sign in again" (401). Anything else is re-thrown.
 const BAD_TOKEN = new Set([
@@ -27,7 +34,11 @@ const BAD_TOKEN = new Set([
   "auth/argument-error", "auth/invalid-id-token",
 ]);
 
-export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer }) => async ({ body, headers, now }) => {
+// The automatic mail an order action is followed by.
+const MAIL_AFTER = { confirm: "receipt", revive: "receipt", ship: "shipped" };
+
+export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer, mailTiming }) => async ({ body, headers, now }) => {
+  const started = Date.now();
   const idToken = bearer(headers);
   if (!idToken) return { status: 401, body: errorBody("unauthorized") };
   const auth = getAuth(); // NOT_CONFIGURED surfaces here, before the token is judged
@@ -56,6 +67,8 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer }) => 
     case "order": {
       const r = await adminAction(db, body.orderId, body.orderAction, body.payload, now);
       if (!r.ok) return reply(r);
+      const type = Object.prototype.hasOwnProperty.call(MAIL_AFTER, body.orderAction) ? MAIL_AFTER[body.orderAction] : null;
+      if (type) await autoSend(db, mail, { orderId: body.orderId, type }, now, mailTiming);
       return { status: 200, body: r.token ? { token: r.token } : {} };
     }
     case "stock": {
@@ -64,7 +77,9 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer }) => 
     }
     case "tracking": {
       const r = await applyTracking(db, body.rows, now);
-      return r.ok ? { status: 200, body: { matched: r.matched, skipped: r.skipped } } : reply(r);
+      if (!r.ok) return reply(r);
+      await autoSendBatch(db, mail, r.newlyNumbered, "shipped", now, { ...mailTiming, spentMs: Date.now() - started });
+      return { status: 200, body: { matched: r.matched, skipped: r.skipped } };
     }
     case "note": {
       const r = await setAdminNote(db, body.orderId, body.note);
@@ -98,6 +113,21 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer }) => 
     case "productRevert": {
       const r = await revertProductChange(db, body.changeId, now, by);
       return r.ok ? { status: 200, body: {} } : reply(r);
+    }
+    case "mailSettings":
+      return { status: 200, body: await getMailSettings(db, mail) };
+    case "setMailSettings": {
+      const r = await setMailSettings(db, body.enabled, now);
+      return r.ok ? { status: 200, body: { enabled: r.enabled } } : reply(r);
+    }
+    case "mailPreview": {
+      const r = previewMail({ type: body.type, lang: body.lang, method: body.method, now });
+      return r.ok ? { status: 200, body: { subject: r.subject, text: r.text } } : reply(r);
+    }
+    case "resendMail": {
+      const r = await resendMail(db, mail, { orderId: body.orderId, type: body.type }, now);
+      if (!r.ok) return reply(r);
+      return { status: 200, body: { sent: true, at: now, ...(r.recorded === false ? { recorded: false } : {}) } };
     }
     default:
       return { status: 400, body: errorBody("bad_action") };

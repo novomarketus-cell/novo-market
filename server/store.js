@@ -12,7 +12,7 @@ import { cleanInput, planCreate, planCustomer, planAdmin, publicView, phoneDigit
 import { planNote, planArchive, planNotice, planDelete, noticeFits } from "./orderMeta.js";
 import { noticeSubject, cleanBody, validEmail, testMailText, TEST_MAIL_TO } from "./notices.js";
 import { makeCode, randomBody } from "./orderCode.js";
-import { hitRate, rateInTx, HOUR, LIMITS } from "./rateLimit.js";
+import { hitRate, hitRates, rateInTx, HOUR, LIMITS, ALL_MAIL_KEY } from "./rateLimit.js";
 import { promoSnapshot } from "../src/totals.js";
 
 const TIME_FIELDS = ["createdAt", "updatedAt", "payDeadline", "cancelledAt"];
@@ -110,7 +110,7 @@ export const createOrder = async (db, raw, { now, ip = "unknown", randomInt = cr
       const prev = safeId(prevId) ? await tx.get(db.doc(`orders/${prevId}`)) : null;
       if (!prev || !prev.exists || prev.data().email !== input.email) return fail("bad_input", { field: "requestId" });
       const o = fromStore(prev.data());
-      return { ok: true, token: o.token, view: publicView(o, now) };
+      return { ok: true, orderId: prevId, token: o.token, view: publicView(o, now) };
     }
 
     const emailRate = await rateInTx(tx, db, `order:email:${input.email}`, LIMITS.orderPerEmail, HOUR, now);
@@ -136,7 +136,7 @@ export const createOrder = async (db, raw, { now, ip = "unknown", randomInt = cr
     tx.set(reqRef, { orderId: orderRef.id, createdAt: Timestamp.fromMillis(now), expireAt: Timestamp.fromMillis(now + REQUEST_KEEP_MS) });
     writePlan(tx, db, orderRef, plan);
     emailRate.commit();
-    return { ok: true, token, view: publicView(plan.order, now) };
+    return { ok: true, orderId: orderRef.id, token, view: publicView(plan.order, now) };
   });
 };
 
@@ -281,15 +281,21 @@ export const applyTracking = async (db, rows, now) => {
     if (s.empty) return { orderNum, reason: "not_found" };
     if (s.size > 1) return { orderNum, reason: "ambiguous" };
     const r = await trackOrder(db, s.docs[0].id, trackingNum, now);
-    return r.ok ? { orderNum, kind: r.kind } : { orderNum, reason: r.code };
+    return r.ok ? { orderNum, kind: r.kind, id: s.docs[0].id } : { orderNum, reason: r.code };
   };
   const matched = [];
   const skipped = [];
+  const newlyNumbered = []; // order ids, in row order
   for (let i = 0; i < plan.length; i += TRACKING_BATCH) {
     const results = await Promise.all(plan.slice(i, i + TRACKING_BATCH).map(one));
-    for (const r of results) (r.reason ? skipped : matched).push(r);
+    for (const r of results) {
+      if (r.reason) { skipped.push(r); continue; }
+      const { id, ...row } = r;
+      matched.push(row);
+      if (row.kind !== "unchanged") newlyNumbered.push(id);
+    }
   }
-  return { ok: true, matched, skipped };
+  return { ok: true, matched, skipped, ...(newlyNumbered.length ? { newlyNumbered } : {}) };
 };
 
 // ---------- owner extras: note, archive, notice record, delete, notice e-mail ----------
@@ -365,7 +371,7 @@ export const sendNotice = async (db, mail, { orderId, kind, method, body } = {},
   if (text === null) return fail("bad_input", { field: "body" });
   if (!validEmail(order.email)) return fail("no_email");
   if (!mail.ready()) return fail("email_not_configured");
-  if (!(await hitRate(db, "notice:email:day", LIMITS.noticePerDay, NOTICE_DAY_MS, now))) return fail("rate_limited");
+  if (!(await hitRates(db, [["notice:email:day", LIMITS.noticePerDay], [ALL_MAIL_KEY, LIMITS.mailPerDay]], NOTICE_DAY_MS, now))) return fail("rate_limited");
   const sent = await mail.send({ to: order.email, subject: noticeSubject(kind, order.lang === "en" ? "en" : "ko", order.orderNum), text });
   if (!sent.ok) return mailFail(sent);
   // The mail is out. If the record cannot be written the admin is told, so the mail is not sent twice by mistake.
@@ -380,7 +386,7 @@ export const sendNotice = async (db, mail, { orderId, kind, method, body } = {},
 // One test mail to the shop's own fixed address, at most LIMITS.testMailPerDay a day.
 export const sendTestMail = async (db, mail, now) => {
   if (!mail.ready()) return fail("email_not_configured");
-  if (!(await hitRate(db, "notice:test:day", LIMITS.testMailPerDay, NOTICE_DAY_MS, now))) return fail("rate_limited");
+  if (!(await hitRates(db, [["notice:test:day", LIMITS.testMailPerDay], [ALL_MAIL_KEY, LIMITS.mailPerDay]], NOTICE_DAY_MS, now))) return fail("rate_limited");
   const sent = await mail.send({ to: TEST_MAIL_TO, subject: "[NOVO MARKET] Test mail", text: testMailText(now) });
   return sent.ok ? { ok: true } : mailFail(sent);
 };

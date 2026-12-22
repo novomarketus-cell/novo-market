@@ -1,0 +1,119 @@
+// The plain-text words of the automatic customer mails (order, receipt, shipped), Korean or English.
+// The order mail can be caused by anyone, to any address: nothing a customer typed freely goes into any of the three
+// (no name, address, sender name, Instagram ID, coupon code). Item names come from the product documents
+// (computeTotals), the order number and link from the server. Pure: no Firebase, no network.
+import { trackUrl } from "../src/autoMailRules.js";
+
+const SITE = "https://www.novomarket.us"; // never the request's Host header
+// Same values as the order page (src/order-view.jsx) and the customer page's bpAddr / bpHours.
+const VENMO = "@novo_market";
+const ZELLE = "949-330-9090";
+const PICKUP_ADDRESS = "6905 Oslo Circle, Ste I, Buena Park, CA 90621";
+const PICKUP_HOURS = { ko: "월–금 9AM–5PM, 토 8AM–4PM", en: "Mon–Fri 9AM–5PM, Sat 8AM–4PM" };
+
+const oneLine = s => String(s ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 120);
+const money = n => `$${(Number(n) || 0).toFixed(2)}`;
+const methodOf = o => o.deliveryMethod || "delivery";
+
+const partsFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "numeric", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit", hourCycle: "h23" });
+const KO_DOW = { Sun: "일", Mon: "월", Tue: "화", Wed: "수", Thu: "목", Fri: "금", Sat: "토" };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pacificTime = (ms, en) => {
+  const p = Object.fromEntries(partsFmt.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  const h = Number(p.hour) % 24;
+  const clock = `${h % 12 || 12}:${p.minute}`;
+  return en
+    ? `${p.weekday}, ${MONTHS[Number(p.month) - 1]} ${p.day}, ${clock} ${h < 12 ? "AM" : "PM"} PT`
+    : `${p.month}월 ${p.day}일(${KO_DOW[p.weekday]}) ${h < 12 ? "오전" : "오후"} ${clock} PT`;
+};
+
+const itemLines = o => (Array.isArray(o.items) ? o.items : [])
+  .map(it => `- ${oneLine(it.name)} × ${Number(it.qty) || 0} — ${money((Number(it.price) || 0) * (Number(it.qty) || 0))}`);
+
+const amountLines = (o, en) => [
+  `${en ? "Subtotal" : "상품 금액"}: ${money(o.subtotal)}`,
+  Number(o.discount) > 0 ? `${en ? "Discount" : "할인"}: -${money(o.discount)}` : null,
+  methodOf(o) === "delivery" ? `${en ? "Shipping" : "배송비"}: ${Number(o.shipping) > 0 ? money(o.shipping) : en ? "Free" : "무료"}` : null,
+  `${en ? "Total" : "합계"}: ${money(o.total)}`,
+];
+
+const linkLine = (o, en) => (o.token ? `${en ? "View your order" : "주문 보기"}: ${SITE}/o/${o.token}` : null);
+const signOff = en => [en ? "Questions? Just reply to this email." : "궁금한 점은 이 메일에 답장해 주세요.", "NOVO MARKET"];
+
+const BUILD = {
+  order: (o, en, id) => ({
+    subject: en ? `[NOVO MARKET] We got your order ${id}` : `[NOVO MARKET] 주문 ${id} 주문서`,
+    blocks: [
+      [en ? "Thank you! We got your order." : "주문이 접수됐어요. 감사합니다.", `${en ? "Order number" : "주문번호"}: ${id}`],
+      [...itemLines(o)],
+      amountLines(o, en),
+      [
+        en ? "Please send your payment by Venmo or Zelle" : "아래 계정으로 송금해 주세요",
+        `Venmo ${VENMO}`,
+        `Zelle ${ZELLE}`,
+        en ? `Put your order number ${id} in the memo. We don't take cash.` : `메모에 주문번호 ${id} 를 적어 주세요. 현금은 받지 않아요.`,
+        o.payDeadline ? `${en ? "Pay by" : "입금 기한"}: ${pacificTime(o.payDeadline, en)}` : null,
+      ],
+      [
+        o.token ? (en ? "After you send it, tap \"I sent it\" on your order page to let us know." : "송금하신 뒤 아래 주문 페이지에서 \"송금했어요\" 버튼을 눌러 알려 주세요.") : null,
+        linkLine(o, en),
+      ],
+    ],
+  }),
+  receipt: (o, en, id) => {
+    const method = methodOf(o);
+    const waiting = o.status !== "shipped" && o.status !== "delivered";
+    return {
+      subject: en ? `[NOVO MARKET] Payment received for order ${id}` : `[NOVO MARKET] 주문 ${id} 입금 확인`,
+      blocks: [
+        [en ? "We received your payment. Thank you!" : "입금이 확인됐어요. 감사합니다.", `${en ? "Order number" : "주문번호"}: ${id}`],
+        [...itemLines(o)],
+        amountLines(o, en),
+        method === "delivery" && waiting
+          ? [en ? "We ship by Ground 1 to 2 days after payment is confirmed, and we will send you the tracking number." : "입금 확인 후 1~2일 안에 Ground 로 발송하고 송장번호를 안내해 드려요."]
+          : method === "buena_park"
+            ? [`${en ? "Pickup" : "픽업 장소"}: ${PICKUP_ADDRESS}`, `${en ? "Hours" : "영업시간"}: ${PICKUP_HOURS[en ? "en" : "ko"]}`]
+            : [],
+        [linkLine(o, en)],
+      ],
+    };
+  },
+  shipped: (o, en, id) => {
+    const num = oneLine(o.trackingNum);
+    return {
+      subject: en ? `[NOVO MARKET] Order ${id} has shipped` : `[NOVO MARKET] 주문 ${id} 발송 알림`,
+      blocks: [
+        [en ? "Your order has shipped." : "주문하신 상품을 발송했어요.", `${en ? "Order number" : "주문번호"}: ${id}`],
+        [`${en ? "Tracking number" : "송장번호"}: ${num}`, `${en ? "Track it" : "배송 조회"}: ${trackUrl(num)}`],
+        [linkLine(o, en)],
+      ],
+    };
+  },
+};
+
+// order: a plain order (times in ms). -> { subject, text }
+export const autoMailContent = (type, order) => {
+  const en = order.lang === "en";
+  const { subject, blocks } = BUILD[type](order, en, oneLine(order.orderNum));
+  const text = [...blocks, signOff(en)]
+    .map(lines => lines.filter(Boolean).join("\n"))
+    .filter(Boolean)
+    .join("\n\n");
+  return { subject, text };
+};
+
+// A made-up order for the admin's preview.
+export const sampleOrder = ({ type, lang, method = "delivery", now }) => {
+  const en = lang === "en";
+  const shipping = method === "delivery" ? 9 : 0;
+  return {
+    orderNum: "NM-0000", token: "sample-preview", lang: en ? "en" : "ko", deliveryMethod: method,
+    status: type === "order" ? "pending_payment" : type === "receipt" ? "confirmed" : "shipped",
+    items: [
+      { name: en ? "Baby Noodles" : "아이국수", price: 8.5, qty: 2 },
+      { name: en ? "Carrot Sweet Potato" : "당근구마", price: 10, qty: 1 },
+    ],
+    subtotal: 27, discount: 0, shipping, total: 27 + shipping,
+    payDeadline: now + 86400000, trackingNum: "1Z999AA10123456784",
+  };
+};
