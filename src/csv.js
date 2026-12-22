@@ -18,3 +18,48 @@ export const shippingRow = o => [
   (o.items || []).map(i => `${i.name} x${i.qty}`).join("; "), (o.total || 0).toFixed(2), fulfillMethodOf(o), o.customer?.gateCode, o.customer?.addr2,
 ];
 export const shippingCsv = orders => [csvRow(SHIPPING_HEAD), ...orders.map(o => csvRow(shippingRow(o)))].join("\n");
+// What goes into that file: paid orders still to be handed over, and only the ones that really go as a parcel.
+export const shippingOrders = orders => orders.filter(o => (o.status === "confirmed" || o.status === "preparing") && fulfillMethodOf(o) === "delivery");
+
+// A CSV file as rows of cells. Commas, line breaks and doubled quotes inside a quoted cell stay in the cell; rows end
+// with LF or CRLF; blank lines are dropped. A quote opens a cell only at its start. null when a quote never closes.
+export const parseCsv = text => {
+  const s = String(text ?? "").replace(/^\uFEFF/, "");
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  const endRow = () => {
+    row.push(cell);
+    if (row.length > 1 || row[0].trim()) rows.push(row);
+    row = []; cell = "";
+  };
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (s[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = false;
+    } else if (ch === '"' && !cell.trim()) { cell = ""; quoted = true; }
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === "\n" || (ch === "\r" && s[i + 1] === "\n")) { endRow(); if (ch === "\r") i++; }
+    else cell += ch;
+  }
+  if (quoted) return null;
+  if (cell || row.length) endRow();
+  return rows;
+};
+
+// The rows of a tracking file (the "Order ..." column that is not the code, and the "Tracking ..." one).
+// -> { rows: [{ orderNum, trackingNum }] } or { error: unreadable | empty | no_columns | no_rows }
+export const trackingRows = text => {
+  const lines = parseCsv(text);
+  if (!lines) return { error: "unreadable" };
+  if (lines.length < 2) return { error: "empty" };
+  const headers = lines[0].map(h => h.trim().toLowerCase());
+  const orderIdx = headers.findIndex(h => h.includes("order") && !h.includes("code"));
+  const trackIdx = headers.findIndex(h => h.includes("track"));
+  if (orderIdx === -1 || trackIdx === -1) return { error: "no_columns" };
+  const rows = lines.slice(1)
+    .map(line => ({ orderNum: (line[orderIdx] || "").trim(), trackingNum: (line[trackIdx] || "").trim() }))
+    .filter(r => r.orderNum && r.trackingNum);
+  return rows.length ? { rows } : { error: "no_rows" };
+};

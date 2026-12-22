@@ -1,7 +1,7 @@
 // Pure helpers for the admin screens (today, orders, packing, stock, bulk shipping, customer messages).
 // No React, no Firebase: everything takes plain order / product objects. America/Los_Angeles is the shop's clock.
 import { toMs } from "../adminOrders.js";
-import { fulfillMethodOf } from "../fulfill.js";
+import { fulfillMethodOf, originalMethod } from "../fulfill.js";
 import { allRefunds, refundedTotal } from "../refunds.js";
 
 const TZ = "America/Los_Angeles";
@@ -51,6 +51,21 @@ export function salesSummary(orders, now) {
 // "ship" = parcel (delivery); everything else is handed over in person (Buena Park pickup, Irvine drop-off).
 export const methodOf = o => (fulfillMethodOf(o) === "delivery" ? "ship" : "pickup");
 export const isShip = o => methodOf(o) === "ship";
+// What handing over is called on the buttons: "전달" for an order picked as an Irvine pickup (brought or met),
+// "배달" for the shop's own drop-off, "픽업" for Buena Park.
+export const handWord = o => {
+  const m = fulfillMethodOf(o);
+  if (m === "irvine_pickup" || (m === "irvine" && originalMethod(o) === "irvine_pickup")) return "전달";
+  return m === "irvine" ? "배달" : "픽업";
+};
+// The ZIP areas that are (mostly) inside the city of Irvine.
+const IRVINE_ZIPS = new Set(["92602", "92603", "92604", "92606", "92612", "92614", "92617", "92618", "92620", "92697"]);
+// An Irvine pickup whose address is somewhere else: not refused, only marked for the owner.
+export const outsideIrvine = o => {
+  if (originalMethod(o) !== "irvine_pickup" || !["irvine_pickup", "irvine"].includes(fulfillMethodOf(o))) return false;
+  const zip = String(o?.customer?.zip || "").trim();
+  return !!zip && !IRVINE_ZIPS.has(zip);
+};
 export const isCookingStatus = o => !!o && (o.status === "confirmed" || o.status === "preparing");
 
 export const isPayLate = (o, now) => {
@@ -114,7 +129,7 @@ export function nextStep(o) {
   switch (o.status) {
     case "payment_submitted": return { k: "pay", label: "결제 승인" };
     case "confirmed": return { k: "prep", label: "준비 시작" };
-    case "preparing": return isShip(o) ? { k: "ship", label: "발송 처리" } : { k: "pickdone", label: fulfillMethodOf(o) === "irvine" ? "배달 완료" : "픽업 완료" };
+    case "preparing": return isShip(o) ? { k: "ship", label: "발송 처리" } : { k: "pickdone", label: `${handWord(o)} 완료` };
     case "shipped": return { k: "deliver", label: "배송 완료" };
     default: return null;
   }
@@ -196,6 +211,7 @@ export function noticeText(o, kind, reason, lang) {
     delivery: en ? "We ship by Ground and will send you the tracking number once it ships." : "발송하면 Ground로 보내고 송장번호를 안내드릴게요.",
     irvine: en ? "We will bring it to you ourselves." : "저희가 직접 가져다드릴게요.",
     buena_park: en ? "You can pick it up in Buena Park." : "부에나파크에서 픽업하실 수 있게 준비할게요.",
+    irvine_pickup: en ? "We'll tell you the place and time." : "장소와 시간은 따로 알려드릴게요.",
   }[fulfillMethodOf(o)];
   const tail = en ? ` ${how} Thank you for your patience.` : ` ${how} 기다려 주셔서 감사합니다.`;
   if (reason === "stock") return head + (en ? "We are waiting for some items to be restocked, so shipping is delayed." : "일부 상품의 재고 입고를 기다리고 있어 발송이 늦어지고 있어요.") + tail;

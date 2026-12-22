@@ -15,6 +15,7 @@ import { noticeSubject, cleanBody, validEmail, testMailText, TEST_MAIL_TO } from
 import { makeCode, randomBody } from "./orderCode.js";
 import { hitRate, hitRates, rateInTx, HOUR, LIMITS, ALL_MAIL_KEY } from "./rateLimit.js";
 import { promoSnapshot } from "../src/totals.js";
+import { fulfillMethodOf } from "../src/fulfill.js";
 
 const TIME_FIELDS = ["createdAt", "updatedAt", "payDeadline", "cancelledAt"];
 const STOCK_ADMIN_ACTIONS = new Set(["confirm", "cancel", "revive", "hold"]);
@@ -245,9 +246,10 @@ const trackOrder = (db, orderId, trackingNum, now) => db.runTransaction(async tx
   const snap = await tx.get(ref);
   if (!snap.exists) return fail("not_found");
   const order = fromStore(snap.data());
+  // Only a parcel has a tracking number: an order picked up or brought by the shop, whether it was ordered that way
+  // or switched to it, is never marked shipped by a number in the file.
+  if (["confirmed", "preparing", "shipped", "delivered"].includes(order.status) && fulfillMethodOf(order) !== "delivery") return fail("not_parcel");
   if (order.status === "confirmed" || order.status === "preparing") {
-    // The owner switched this one to a hand-over: a number from an earlier export must not mark it shipped.
-    if (order.fulfillMethod && order.fulfillMethod !== "delivery") return fail("not_parcel");
     const r = await runAdmin(tx, db, ref, order, "ship", { trackingNum }, now);
     return r.ok ? { ok: true, kind: "shipped" } : r;
   }
@@ -262,8 +264,8 @@ const trackOrder = (db, orderId, trackingNum, now) => db.runTransaction(async tx
 // Tracking CSV rows [{ orderNum, trackingNum }], like the admin page's upload. matched lists
 // { orderNum, kind } in row order; skipped lists { orderNum, reason }: not_found, ambiguous (two orders share
 // the number), duplicate_row (the number came earlier in this upload), tracking_too_long (over 40 characters,
-// never cut), bad_input (an empty cell), or not_parcel (switched to
-// a hand-over), or the planner's code (bad_transition for unpaid or cancelled orders).
+// never cut), bad_input (an empty cell), or not_parcel (not a parcel:
+// picked up or brought by the shop), or the planner's code (bad_transition for unpaid or cancelled orders).
 export const applyTracking = async (db, rows, now) => {
   if (!Array.isArray(rows) || rows.length > MAX_TRACKING_ROWS) return fail("bad_input", { field: "rows" });
   const seen = new Set();

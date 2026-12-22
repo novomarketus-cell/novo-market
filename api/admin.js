@@ -16,7 +16,8 @@
 //   productRevert  { changeId }                  -> {}   (409 changed_since / already_reverted)
 //   mailSettings    {}                           -> { enabled, ready }
 //   setMailSettings { enabled: boolean }         -> { enabled }
-//   mailPreview     { type: order|receipt|shipped|notFound|methodChanged, lang: ko|en, method? } -> { subject, text }  (a made-up order)
+//   mailPreview     { type: order|receipt|shipped|notFound|methodChanged, lang: ko|en, method? } -> { subject, text }  (a made-up order;
+//                     method "bring" (methodChanged only): an Irvine pickup the shop brings)
 //   resendMail      { orderId, type, refundId? } -> { sent: true, at }   (type "refund" needs refundId)
 //   refund          { orderId, requestId, amount, method: venmo|zelle, reason: shipping|soldout|cancel|other, note?, sendMail? }
 //                                                -> { refundId }   (a record only: the owner sends the money by hand; mails unless sendMail is false)

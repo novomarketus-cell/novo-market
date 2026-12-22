@@ -46,6 +46,8 @@ const amountLines = (o, en) => [
 const pickupLines = en => [`${en ? "Pickup" : "픽업 장소"}: ${PICKUP_ADDRESS}`, `${en ? "Hours" : "영업시간"}: ${PICKUP_HOURS[en ? "en" : "ko"]}`];
 // Said only to the customer whose order it is: the drop-off is not advertised anywhere.
 export const dropOffLine = en => (en ? "We will bring it to you ourselves." : "저희가 직접 가져다드려요.");
+// All an Irvine pickup is told until the owner decides (same words as the customer page).
+export const pickupLaterLine = en => (en ? "We'll tell you the place and time after you order." : "장소와 시간은 주문 후 알려드려요.");
 
 const linkLine = (o, en) => (o.token ? `${en ? "View your order" : "주문 보기"}: ${SITE}/o/${o.token}` : null);
 const signOff = en => [en ? "Questions? Just reply to this email." : "궁금한 점은 이 메일에 답장해 주세요.", "NOVO MARKET"];
@@ -85,7 +87,9 @@ const BUILD = {
             ? pickupLines(en)
             : method === "irvine" && waiting
               ? [dropOffLine(en)]
-              : [],
+              : method === "irvine_pickup" && waiting
+                ? [pickupLaterLine(en)]
+                : [],
         [linkLine(o, en)],
       ],
     };
@@ -104,6 +108,17 @@ const BUILD = {
   // The owner changed how the order is handed over. No date or arrival time, and no amounts.
   methodChanged: (o, en, id) => {
     const method = fulfillMethodOf(o);
+    // The customer picked "Irvine pickup" and the shop now brings it: this goes to that customer only.
+    if (method === "irvine" && originalMethod(o) === "irvine_pickup") {
+      return {
+        subject: en ? `[NOVO MARKET] We'll bring order ${id} to you` : `[NOVO MARKET] 주문 ${id}, 저희가 가져다드릴게요`,
+        blocks: [
+          [en ? "We'll bring your order to you." : "저희가 가져다드릴게요.", `${en ? "Order number" : "주문번호"}: ${id}`],
+          [en ? "We'll come to the address you gave us, and tell you the time separately." : "적어 주신 주소로 갈게요. 시간은 따로 알려드릴게요."],
+          [linkLine(o, en)],
+        ],
+      };
+    }
     return {
       subject: en ? `[NOVO MARKET] How you will get order ${id} has changed` : `[NOVO MARKET] 주문 ${id} 받는 방법이 바뀌었어요`,
       blocks: [
@@ -112,7 +127,9 @@ const BUILD = {
           ? [en ? "Please pick it up in Buena Park." : "부에나파크에서 픽업해 주세요.", ...pickupLines(en)]
           : method === "irvine"
             ? [dropOffLine(en)]
-            : [en ? "We will send it by parcel, and give you the tracking number once it ships." : "택배로 보내 드려요. 발송하면 송장번호를 안내해 드려요."],
+            : method === "irvine_pickup"
+              ? [en ? "Irvine pickup." : "얼바인 픽업이에요.", pickupLaterLine(en)]
+              : [en ? "We will send it by parcel, and give you the tracking number once it ships." : "택배로 보내 드려요. 발송하면 송장번호를 안내해 드려요."],
         [linkLine(o, en)],
       ],
     };
@@ -173,10 +190,12 @@ export const autoMailContent = (type, order, refund) => {
 export const sampleOrder = ({ type, lang, method = "delivery", now }) => {
   const en = lang === "en";
   const shipping = method === "delivery" ? 9 : 0;
-  // A method change is shown on an order that was first placed another way.
-  const ordered = type !== "methodChanged" ? method : method === "delivery" ? "irvine" : "delivery";
+  // A method change is shown on an order that was first placed another way. "bring" is the preview's name for an
+  // Irvine pickup the shop decided to bring.
+  const bring = method === "bring";
+  const ordered = bring ? "irvine_pickup" : type !== "methodChanged" || method === "irvine_pickup" ? method : method === "delivery" ? "irvine" : "delivery";
   return {
-    orderNum: "NM-0000", token: "sample-preview", lang: en ? "en" : "ko", deliveryMethod: ordered, fulfillMethod: method,
+    orderNum: "NM-0000", token: "sample-preview", lang: en ? "en" : "ko", deliveryMethod: ordered, fulfillMethod: bring ? "irvine" : method,
     status: type === "order" || type === "notFound" ? "pending_payment" : type === "shipped" ? "shipped" : "confirmed",
     items: [
       { name: en ? "Baby Noodles" : "아이국수", price: 8.5, qty: 2 },

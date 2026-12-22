@@ -22,7 +22,7 @@ const change = (o, method, now = NOW) => {
 };
 
 test("the real method is fulfillMethod, else the ordered one, else delivery", () => {
-  assert.deepEqual(METHODS, ["delivery", "irvine", "buena_park"]);
+  assert.deepEqual(METHODS, ["delivery", "irvine", "buena_park", "irvine_pickup"]);
   assert.equal(fulfillMethodOf({}), "delivery");
   assert.equal(fulfillMethodOf({ deliveryMethod: "irvine" }), "irvine");
   assert.equal(fulfillMethodOf(order({ fulfillMethod: "buena_park" })), "buena_park");

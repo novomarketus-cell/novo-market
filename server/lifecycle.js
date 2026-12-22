@@ -9,7 +9,7 @@ import { computeTotals, promoSnapshot } from "../src/totals.js";
 import { getShipCost } from "../src/shipping.js";
 import { planStock } from "./stock.js";
 import { autoMailState } from "../src/autoMailRules.js";
-import { METHODS, CHANGEABLE, fulfillMethodOf, missingFor } from "../src/fulfill.js";
+import { METHODS, CHANGEABLE, fulfillMethodOf, methodsFor, missingFor } from "../src/fulfill.js";
 import { activeRefunds } from "../src/refunds.js";
 
 export const PAY_WINDOW_MS = 86400000;
@@ -127,12 +127,14 @@ export const cleanInput = raw => {
   const addr2 = pickup ? "" : str(r.addr2).toUpperCase(); // optional apt / suite / unit line; checked like the street
   const city = pickup ? "" : str(r.city).toUpperCase();
   const state = pickup ? "" : str(r.state).toUpperCase();
-  if (address.length > 100 || (deliveryMethod === "delivery" && !address)) return bad("address");
+  // A parcel and an Irvine pickup need a full address with ZIP. The pickup's town is not checked: the admin page marks one outside Irvine.
+  const full = deliveryMethod === "delivery" || deliveryMethod === "irvine_pickup";
+  if (address.length > 100 || (full && !address)) return bad("address");
   if (addr2.length > 40) return bad("addr2");
-  if (city.length > 60 || (deliveryMethod === "delivery" && !city)) return bad("city");
-  if (state.length > 20 || (deliveryMethod === "delivery" && !state)) return bad("state");
-  const zip = deliveryMethod === "delivery" ? str(r.zip) : "";
-  if (deliveryMethod === "delivery" && !/^\d{5}$/.test(zip)) return bad("zip");
+  if (city.length > 60 || (full && !city)) return bad("city");
+  if (state.length > 20 || (full && !state)) return bad("state");
+  const zip = full ? str(r.zip) : "";
+  if (full && !/^\d{5}$/.test(zip)) return bad("zip");
   const gateCode = deliveryMethod === "irvine" ? str(r.gateCode) : "";
   if (deliveryMethod === "irvine" && (!gateCode || gateCode.length > 30)) return bad("gateCode");
 
@@ -302,7 +304,7 @@ export const planAdmin = (order, action, payload, products, now) => {
       return done(order, "admin", "deliver", { ...stamp, status: "delivered" });
     case "setMethod": {
       const to = p.method;
-      if (!METHODS.includes(to)) return bad("method");
+      if (!methodsFor(order).includes(to)) return bad("method");
       const from = fulfillMethodOf(order);
       if (to === from) return fail("same_method");
       const missing = missingFor(order, to);

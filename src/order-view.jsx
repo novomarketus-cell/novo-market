@@ -73,6 +73,7 @@ export default function OrderView({ view, t, lang, ui, link, saved, paying, payE
           {handOver === "delivery" && <div style={CALM}>{t.shipWhen}<br />{t.shipTrack}</div>}
           {handOver === "buena_park" && <div style={CALM}>{t.bpAddr}<br />{t.bpHours}</div>}
           {handOver === "irvine" && <div style={CALM}>{t.dropOff}</div>}
+          {handOver === "irvine_pickup" && <div style={CALM}>{t.ipLater}</div>}
           <h2 style={{ ...H2, margin: "28px 2px 10px" }}>{t.step1}</h2>
           <div role="group" aria-label={t.step1} style={{ display: "flex", gap: 6, background: C.fill, borderRadius: 999, padding: 4 }}>
             {[["venmo", "Venmo"], ["zelle", "Zelle"]].map(([k, label]) => (
@@ -109,7 +110,12 @@ export default function OrderView({ view, t, lang, ui, link, saved, paying, payE
           {handOver === "delivery" && <>{t.byParcel}<br />{t.shipTrack}</>}
           {handOver === "buena_park" && <>{t.bpAddr}<br />{t.bpHours}</>}
           {handOver === "irvine" && t.dropOff}
+          {handOver === "irvine_pickup" && t.ipLater}
         </div>
+      )}
+      {/* An Irvine pickup has no address of ours to look up: keep saying that the place and time come later */}
+      {handOver === "irvine_pickup" && !changed && !pay && ["payment_submitted", "confirmed", "preparing"].includes(view.status) && (
+        <div style={{ ...CALM, marginTop: 14 }}>{t.ipLater}</div>
       )}
 
       {placed && (

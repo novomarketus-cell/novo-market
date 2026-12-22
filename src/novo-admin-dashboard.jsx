@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { fulfillMethodOf } from "./fulfill";
 import { METHOD_KO } from "./admin/MethodPicker";
 import { RefundSheet } from "./admin/Refunds";
 import { METHOD_LABEL } from "./refunds";
@@ -16,7 +15,7 @@ import { adminGate, loginErrorMessage } from "./adminGate";
 import { adminApi, setAdminTokenSource, adminSetNote, adminSendNotice, adminArchiveOrder, adminDeleteOrder, adminTestMail, adminProductSave, adminProductRevert, adminProductHistory } from "./api";
 import FramedImg from "./FramedImg";
 import { frameOf, frameFields, dragFrame, isDefaultFrame, resetFrame } from "./photoFrame";
-import { csvCell, csvRow, shippingCsv } from "./csv";
+import { csvCell, csvRow, shippingCsv, shippingOrders, trackingRows } from "./csv";
 import { ALLERGENS, toProductInfoFields, fromProductDoc } from "./productInfo";
 import { stockDeltas } from "./stockDeltas";
 import { C, INP, BTN, BTNS, LBL, BTN44, GHOST44, ICON44, DANGER44 } from "./admin/theme";
@@ -29,7 +28,7 @@ import { pruneDrafts } from "./admin/productList";
 import ProductHistory from "./admin/ProductHistory";
 import { prepTargets, infoPatch, shapeStockDelta } from "./admin/productEdit";
 import { ConfirmSheet, MessageSheet, useWide } from "./admin/ui";
-import { salesSummary, laDay, nextStep, money, noticeAllowed, canDeleteProduct, fmtOrderAt, PAY_NAME } from "./admin/adminLogic";
+import { salesSummary, laDay, nextStep, money, noticeAllowed, canDeleteProduct, fmtOrderAt, handWord, PAY_NAME } from "./admin/adminLogic";
 import { errKo, skipReasonKo, toMs, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
 
 // MODULE-LEVEL CONSTANTS (never re-created)
@@ -304,6 +303,7 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
   );
 }
 
+const TRACKING_FILE_KO = { unreadable: "CSV를 읽지 못했습니다. 따옴표(\")가 닫히지 않았어요", empty: "CSV 데이터가 없습니다", no_columns: "Order Number 또는 Tracking Number 컬럼을 찾을 수 없습니다", no_rows: "올릴 줄이 없습니다" };
 const EVENT_KO = { create: "주문 접수", paid: "손님이 송금했다고 알림", edit: "손님이 주문 수정", cancel: "취소", confirm: "결제 확인", notFound: "입금 못 찾음", revert: "되돌리기", prepare: "준비 시작", ship: "발송", deliver: "배송 완료", setTracking: "송장 번호 저장", revive: "주문 되살리기", hold: "재고 잡기", markHeld: "재고 이미 빠져 있음으로 표시", markNotHeld: "재고 안 빠짐으로 표시", reissueLink: "링크 새로 만듦", migrate: "예전 주문 정리", notice: "손님 안내 보냄", setMethod: "받는 방법 바꿈", refund: "환불 기록", refundCancel: "환불 기록 취소" };
 const ACTOR_KO = { customer: "손님", admin: "사장님", system: "시스템" };
 // 주문 기록: orders/{id}/events, read only. Opened only when the owner unfolds it.
@@ -416,7 +416,7 @@ function AdminDashboard({onLogout}) {
   const cleanup=useMemo(()=>orders.filter(needsCleanup).sort((a,b)=>(toMs(a.createdAt)||0)-(toMs(b.createdAt)||0)),[orders]);
   const heldMap=useMemo(()=>heldByOrders(orders),[orders]);
   const liveProducts=useMemo(()=>products.filter(p=>!p.archived),[products]);
-  const exportCSV=()=>{const s=orders.filter(o=>o.status==="confirmed"||o.status==="preparing");if(!s.length){noti("배송할 주문이 없습니다");return;}const csv=shippingCsv(s);const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`novo_shipping_${laDay(Date.now())}.csv`;a.click();noti(`${s.length}건 CSV 다운로드`);};
+  const exportCSV=()=>{const s=shippingOrders(orders);if(!s.length){noti("택배로 보낼 주문이 없습니다");return;}const csv=shippingCsv(s);const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`novo_shipping_${laDay(Date.now())}.csv`;a.click();noti(`${s.length}건 CSV 다운로드`);};
   const pName=pr=>pr?.nameKo||pr?.nameEn||pr?.id;
   // New order of the whole list (arrows or drag): the same save as before.
   const reorder=async ids=>{try{await reorderProducts(ids);return true;}catch(e){noti(`순서 변경 실패 — 순서가 저장되지 않았습니다. 새로고침해서 확인해 주세요.${errTxt(e)}`,true);return false;}};
@@ -457,13 +457,8 @@ function AdminDashboard({onLogout}) {
   const handleTrackingCSV=async(file)=>{
     if(!file)return;
     let text;try{text=await file.text();}catch(e){noti("CSV 파일을 읽지 못했습니다 — 아무것도 변경되지 않았습니다"+errTxt(e),true);return;}
-    const lines=text.split("\n").map(l=>l.split(",").map(c=>c.trim().replace(/^"|"$/g,"")));
-    if(lines.length<2){noti("CSV 데이터가 없습니다 (아무것도 변경되지 않았습니다)",true);return;}
-    const headers=lines[0].map(h=>h.toLowerCase());const orderIdx=headers.findIndex(h=>h.includes("order")&&!h.includes("code"));const trackIdx=headers.findIndex(h=>h.includes("track"));
-    if(orderIdx===-1||trackIdx===-1){noti("Order Number 또는 Tracking Number 컬럼을 찾을 수 없습니다 (아무것도 변경되지 않았습니다)",true);return;}
-    const rows=[];
-    for(let i=1;i<lines.length;i++){const row=lines[i];if(!row||row.length<=Math.max(orderIdx,trackIdx))continue;const orderNum=row[orderIdx]?.trim();const trackingNum=row[trackIdx]?.trim();if(!orderNum||!trackingNum)continue;rows.push({orderNum,trackingNum});}
-    if(!rows.length){noti("올릴 줄이 없습니다 (아무것도 변경되지 않았습니다)",true);return;}
+    const {rows,error}=trackingRows(text);
+    if(error){noti(`${TRACKING_FILE_KO[error]} (아무것도 변경되지 않았습니다)`,true);return;}
     const res={shipped:[],tracked:[],same:[],unpaid:[],cancelled:[],unknown:[],noMatch:[],failed:[],other:[]};
     let failErr=null;
     for(let i=0;i<rows.length;i+=500){
@@ -505,7 +500,7 @@ function AdminDashboard({onLogout}) {
   // New order screens: they call the same server actions as before (handleOrderAction / runOrder); only the buttons and sheets are new.
   const approve=(o,direct)=>setAsk({title:direct?"입금을 직접 확인했나요?":"입금을 확인했나요?",body:"Venmo·Zelle 앱에서 아래 입금이 보이는지 확인해 주세요.",big:<><b style={{fontSize:20}}>{money(o.total)}</b><br/>{o.senderName?<>보낸 사람 <b>{o.senderName}</b>{o.paymentMethod?` (${PAY_NAME[o.paymentMethod]||o.paymentMethod})`:""}</>:"보낸 사람 이름이 없어요"}<br/><span style={{fontSize:12,color:C.tLight}}>{o.orderNum} · {o.customer?.name}</span></>,ok:"네, 승인",cancel:"아직이요",color:C.success,onOk:()=>handleOrderAction(o,"confirm",`${o.orderNum} → ${direct?"결제 확인":"결제 승인"}`)});
   const askCancel=o=>{const held=o.stockDeducted===true;setAsk({title:"주문을 취소할까요?",body:`${o.orderNum} · ${o.customer?.name||""} · ${money(o.total)}. ${held?"잡아 두었던 재고가 되돌아갑니다.":o.stockDeducted===false?"이 주문은 재고를 잡고 있지 않아 재고는 그대로입니다.":"예전 주문이라 재고가 빠졌는지 기록이 없으면 취소되지 않을 수 있습니다."}${o.paymentStatus==="submitted"||o.paymentStatus==="confirmed"?" 이미 입금된 주문이면 환불은 따로 해 주셔야 해요.":""}`,ok:"주문 취소",cancel:"닫기",danger:true,onOk:()=>handleOrderAction(o,"cancel",`${o.orderNum} → 취소`)});};
-  const nextAct=(o,nx)=>{if(nx.k==="pay")return approve(o);if(nx.k==="prep")return handleOrderAction(o,"prepare",`${o.orderNum} → 준비중`);if(nx.k==="pickdone")return handleOrderAction(o,"deliver",`${o.orderNum} → ${fulfillMethodOf(o)==="irvine"?"배달":"픽업"} 완료`);if(nx.k==="deliver")return handleOrderAction(o,"deliver",`${o.orderNum} → 배송완료`);};
+  const nextAct=(o,nx)=>{if(nx.k==="pay")return approve(o);if(nx.k==="prep")return handleOrderAction(o,"prepare",`${o.orderNum} → 준비중`);if(nx.k==="pickdone")return handleOrderAction(o,"deliver",`${o.orderNum} → ${handWord(o)} 완료`);if(nx.k==="deliver")return handleOrderAction(o,"deliver",`${o.orderNum} → 배송완료`);};
   const reissueAsk=o=>setAsk({title:"링크를 새로 만들까요?",body:`${o.orderNum}: 예전 링크는 더 이상 열리지 않습니다. 손님에게 새 링크를 다시 보내야 해요.`,ok:"새로 만들기",color:C.primary,onOk:()=>reissueLink(o,true)});
   // Archive / delete / note / notice: each goes to the server; the order list refreshes by itself when the server has written the change.
   const showUndo=(text,fn)=>{setUndo({text,fn});if(undoTimer.current)clearTimeout(undoTimer.current);undoTimer.current=setTimeout(()=>setUndo(null),8000);};

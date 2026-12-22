@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef } from "react";
 import { C, INP, BTN44, GHOST44 } from "./theme";
 import { Pill, LatePill, Segmented, useWide } from "./ui";
-import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, hasAnyNotice, TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt, paymentText } from "./adminLogic";
+import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, hasAnyNotice, TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt, paymentText, handWord, outsideIrvine } from "./adminLogic";
 import { toMs, ageText, errKo } from "../adminOrders";
 import { AutoMailPill, AutoMailRows, MailOption } from "./AutoMail";
-import { MethodPicker } from "./MethodPicker";
+import { MethodPicker, METHOD_ICON } from "./MethodPicker";
 import { RefundSection } from "./Refunds";
 import { OrderPdfRows } from "./OrderPdf";
 import { refundableLeft } from "../refunds";
@@ -12,7 +12,8 @@ import { fulfillMethodOf, originalMethod } from "../fulfill";
 
 const card = { background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14 };
 const lbl = { fontSize: 11, fontWeight: 700, color: C.tLight, marginBottom: 6, letterSpacing: ".03em" };
-const methodIcon = o => (fulfillMethodOf(o) === "irvine" ? "🏠" : isShip(o) ? "📦" : "🏪");
+const methodIcon = o => METHOD_ICON[fulfillMethodOf(o)];
+const OutsidePill = () => <Pill bg="#FFF1E0" fg="#A15400">얼바인 밖 주소</Pill>;
 const trackUrl = t => { const s = t.trim(); return s.toUpperCase().startsWith("1Z") ? `https://www.ups.com/track?tracknum=${s}` : s.length >= 20 ? `https://tools.usps.com/go/TrackConfirmAction?tLabels=${s}` : `https://www.fedex.com/fedextrack/?trknbr=${s}`; };
 const REVERT_TO = { payment_submitted: "미입금", preparing: "결제 확인" }; // the only steps back the server allows
 
@@ -70,7 +71,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
       <button onClick={() => askNotFound(o, a)} style={{ ...GHOST44, width: "100%" }}>❓ 입금을 못 찾았어요</button>
     </div>}
     {nx && !["ship", "pay"].includes(nx.k) && <button onClick={() => a.next(o, nx)} style={{ ...BTN44, width: "100%", background: nx.k === "prep" ? "#1F6FB2" : "#2C3E50" }}>{nx.label}</button>}
-    {cooking && !isShip(o) && o.status === "confirmed" && <button onClick={() => a.act(o, "deliver", `${o.orderNum} → ${fulfillMethodOf(o) === "irvine" ? "배달" : "픽업"} 완료`)} style={{ ...GHOST44, width: "100%" }}>{fulfillMethodOf(o) === "irvine" ? "🏠 바로 배달 완료" : "📍 바로 픽업 완료"}</button>}
+    {cooking && !isShip(o) && o.status === "confirmed" && <button onClick={() => a.act(o, "deliver", `${o.orderNum} → ${handWord(o)} 완료`)} style={{ ...GHOST44, width: "100%" }}>{handWord(o) === "픽업" ? "📍" : methodIcon(o)} 바로 {handWord(o)} 완료</button>}
     {o.status === "pending_payment" && <div style={{ ...card, background: "#EEF0F3", border: "none", color: C.tLight, padding: 12, fontSize: 14 }}>손님이 아직 “I Paid”를 누르지 않았어요. ({toMs(o.createdAt) ? `${ageText(toMs(o.createdAt), now)} 전 주문` : "주문 시각 모름"})</div>}
     {(late || sLate) && <div style={{ ...card, background: C.dLight, borderColor: "#F3B8B2", padding: 12 }}>
       <div style={{ ...lbl, color: C.danger }}>{late ? `입금 기한 지남 · 주문 후 ${ageText(toMs(o.createdAt), now)}` : `발송 지연 · 입금 확인 후 ${ageText(toMs(o.updatedAt), now)}`}</div>
@@ -92,7 +93,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
       <KV icon="📞">{o.phone || "-"}</KV>
       <KV icon="✉️">{o.email || <span style={{ color: C.tLight }}>이메일 없음</span>}</KV>
       {o.igHandle && <KV icon="📷">@{o.igHandle}</KV>}
-      <KV icon={isShip(o) ? "📍" : methodIcon(o)}>{addressLine(o) || <span style={{ color: C.tLight }}>{fulfillMethodOf(o) === "irvine" ? "얼바인 배달 (주소 없음)" : "주소 없음"}</span>}{o.customer && o.customer.gateCode ? ` · Gate: ${o.customer.gateCode}` : ""}</KV>
+      <KV icon={isShip(o) ? "📍" : methodIcon(o)}>{addressLine(o) || <span style={{ color: C.tLight }}>{fulfillMethodOf(o) === "irvine" ? "얼바인 배달 (주소 없음)" : "주소 없음"}</span>}{o.customer && o.customer.gateCode ? ` · Gate: ${o.customer.gateCode}` : ""}{outsideIrvine(o) && <> <OutsidePill /></>}</KV>
       {o.trackingNum && <KV icon="🚚"><a href={trackUrl(o.trackingNum)} target="_blank" rel="noopener noreferrer" style={{ color: "#7A4BB0", fontWeight: 600, display: "inline-flex", alignItems: "center", minHeight: 44, margin: "-10px 0" }}>{o.trackingNum} →</a></KV>}
       {paymentText(o) && <KV icon="💳">{paymentText(o)}{paidAt ? ` · I Paid ${ageText(paidAt, now)} 전` : ""}</KV>}
     </div>
@@ -142,7 +143,7 @@ function OrderCard({ o, now, a, open, onToggle, selMode, picked, onPick }) {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 700, fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{(o.customer && o.customer.name) || "(이름 없음)"}</div>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 3, fontSize: 12, color: C.tLight }}>
-          <span>{o.orderNum}</span><span>{methodIcon(o)}</span><Pill status={o.status} />{late && <LatePill>입금 기한 지남</LatePill>}{sLate && <LatePill>발송 지연</LatePill>}{hasAnyNotice(o) && <Pill bg="#E8F0EB" fg="#1E7D46">✉️ 안내 보냄</Pill>}{o.archived && <Pill bg="#EEF0F3" fg="#6B7587">보관</Pill>}
+          <span>{o.orderNum}</span><span>{methodIcon(o)}</span><Pill status={o.status} />{outsideIrvine(o) && <OutsidePill />}{late && <LatePill>입금 기한 지남</LatePill>}{sLate && <LatePill>발송 지연</LatePill>}{hasAnyNotice(o) && <Pill bg="#E8F0EB" fg="#1E7D46">✉️ 안내 보냄</Pill>}{o.archived && <Pill bg="#EEF0F3" fg="#6B7587">보관</Pill>}
           <AutoMailPill o={o} now={now} />
           {o.paymentStatus === "refund_needed" && refundableLeft(o) > 0 && <LatePill>환불 필요</LatePill>}
         </div>

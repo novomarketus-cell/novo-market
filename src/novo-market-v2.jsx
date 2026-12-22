@@ -16,7 +16,7 @@ import { productInfo, ageBadge } from "./productInfo";
 import { basePrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty, pickVariant, bundlePrices, isUnpricedOption, hasUnpricedOption, isUnpricedLine } from "./pricing";
 import { minShortfall, packMismatch, packStepOf, lineStep, productQty, withLineQty, flavorRows, editShortfall, cartLineOf } from "./cart";
 import { productPath, productIdFromPath, orderPath, orderTokenFromPath, viewKey, viewFromEntry, planHistory } from "./viewNav";
-import { makeRequestId, keepRequestId, isEmail, createPayload, failKind, checkoutErrors, firstErrorField } from "./orderForm";
+import { makeRequestId, keepRequestId, isEmail, createPayload, failKind, checkoutErrors, hasZip, firstErrorField } from "./orderForm";
 import { salePercent, isSoldOut } from "./badges";
 import { getStore, loadJSON, saveJSON, dropKey, packCart, unpackCart, restoreCart, packInfo, unpackInfo, readLang, INFO_FIELDS, CART_KEY, INFO_KEY, LANG_KEY } from "./persist";
 
@@ -212,7 +212,7 @@ const T = {
     addrWarn:"Please enter your address accurately. We are not responsible for deliveries to a wrong address.",
     submit:"Place order", submitting:"Placing order…", fillAll:"Please fill in every field",
     eNeedItems:"Please add items to cart", eName:"Please enter your name", ePhone:"Please enter a 10-digit phone number", eAddr:"Please enter your street address", eCity:"Please enter your city", eState:"Please enter your state (for example CA)", eZip:"Please enter a 5-digit ZIP code", eGate:"Please enter the gate code", couponOn:"Coupon already applied", soldMsg:"Out of stock", playVideo:"Play video", footHow:"How to order",
-    shipWhen:"Ships within 1–2 days after we confirm your payment", ovRefund:"Refund", ovChanged:"How you'll get this order has changed", byParcel:"We'll send it by parcel", dropOff:"We'll bring it to you ourselves", shipTrack:"Once it ships, you can track it from Orders",
+    shipWhen:"Ships within 1–2 days after we confirm your payment", dIP:"Irvine pickup", dIPD:"Only choose this if you can receive your order in Irvine. We'll tell you the place and time after you order.", ipLater:"We'll tell you the place and time after you order.", ipWhy:"We use your address to arrange where and when you get your order.", ipAddr:"Irvine pickup · your address", typeEnglish:"Please type in English.", ovRefund:"Refund", ovChanged:"How you'll get this order has changed", byParcel:"We'll send it by parcel", dropOff:"We'll bring it to you ourselves", shipTrack:"Once it ships, you can track it from Orders",
     reserveNotice:"When you place your order, we hold your items for 24 hours. Please send payment within that time. We start packing once it is confirmed.",
     cancelPolicy:"Cancellation policy",
     cancelText:"Orders can only be cancelled before payment is confirmed. Once payment is verified, cancellations are not accepted.",
@@ -339,7 +339,7 @@ const T = {
     addrWarn:"주소를 정확히 적어 주세요. 잘못 적은 주소로 간 배송은 책임지지 않아요.",
     submit:"주문 넣기", submitting:"주문 넣는 중…", fillAll:"빈칸을 모두 채워 주세요",
     eNeedItems:"상품을 선택해 주세요", eName:"이름을 입력해 주세요", ePhone:"전화번호 10자리를 입력해 주세요", eAddr:"주소를 입력해 주세요", eCity:"도시를 입력해 주세요", eState:"주(State)를 입력해 주세요 (예: CA)", eZip:"우편번호 5자리를 입력해 주세요", eGate:"게이트 코드를 입력해 주세요", couponOn:"이미 쿠폰이 적용되었어요", soldMsg:"품절된 상품이에요", playVideo:"동영상 재생", footHow:"주문 방법",
-    shipWhen:"결제 확인 후 보통 1~2일 안에 보내요", ovRefund:"환불", ovChanged:"받는 방법이 바뀌었어요", byParcel:"택배로 보내 드려요", dropOff:"저희가 직접 가져다드려요", shipTrack:"보내면 주문조회에서 운송장 번호로 배송을 확인할 수 있어요",
+    shipWhen:"결제 확인 후 보통 1~2일 안에 보내요", dIP:"얼바인 픽업", dIPD:"얼바인에서 받으실 수 있는 분만 골라 주세요. 장소와 시간은 주문 후 알려드려요.", ipLater:"장소와 시간은 주문 후 알려드려요.", ipWhy:"받으실 장소와 시간을 정할 때 써요.", ipAddr:"얼바인 픽업 · 내 주소", typeEnglish:"영어로 적어 주세요.", ovRefund:"환불", ovChanged:"받는 방법이 바뀌었어요", byParcel:"택배로 보내 드려요", dropOff:"저희가 직접 가져다드려요", shipTrack:"보내면 주문조회에서 운송장 번호로 배송을 확인할 수 있어요",
     reserveNotice:"주문하시면 상품을 24시간 동안 잡아 둬요. 그 안에 송금해 주세요. 송금이 확인되면 포장을 시작해요.",
     cancelPolicy:"결제취소 정책",
     cancelText:"결제 확인 전에만 주문 취소가 가능합니다. 결제가 확인되면 취소가 불가합니다.",
@@ -370,6 +370,7 @@ const Ico = ({ children, size = 22, sw = 1.9 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: "block", flexShrink: 0 }}>{children}</svg>
 );
 const I = {
+  pin: <><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" /><circle cx="12" cy="10" r="2.3" /></>,
   home: <path d="M4 10.5L12 4l8 6.5V20h-5.5v-5.5h-5V20H4z" />,
   bag: <><path d="M5 8h14l-1 12H6L5 8z" /><path d="M9 8V6.5a3 3 0 0 1 6 0V8" /></>,
   receipt: <><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z" /><path d="M9.5 8.5h5M9.5 12.5h5" /></>,
@@ -603,8 +604,8 @@ function Shop({ preview }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPaying, setIsPaying] = useState(false);
   const [selVariant, setSelVariant] = useState(null);
-  // "delivery" | "irvine" | "buena_park". Irvine delivery is not offered on the public page any more
-  // (orders get dropped off case by case), but 'irvine' stays for the admin page and existing orders.
+  // "delivery" | "buena_park" | "irvine_pickup" | "irvine". "irvine" (the shop brings it) is not offered on the public page
+  // (the owner decides that case by case), but it stays for the admin page and existing orders.
   const [deliveryMethod, setDeliveryMethod] = useState("delivery");
   const [slide, setSlide] = useState(0);
   const [showSold, setShowSold] = useState(false);
@@ -798,7 +799,7 @@ function Shop({ preview }) {
     if (!info.name?.trim()) { setToast(t.eName); return; }
     if (!info.phone || info.phone.replace(/\D/g, "").length < 10) { setToast(t.ePhone); return; }
     if (!isEmail(info.email)) { setToast(t.eEmail); return; }
-    if (deliveryMethod === "delivery" && (!info.addr?.trim() || !info.city?.trim() || !info.state?.trim() || !info.zip || info.zip.length < 5)) { setToast(t.eAddr); return; }
+    if (hasZip(deliveryMethod) && (!info.addr?.trim() || !info.city?.trim() || !info.state?.trim() || !info.zip || info.zip.length < 5)) { setToast(t.eAddr); return; }
     if (deliveryMethod === "irvine" && !info.gateCode?.trim()) { setToast(t.eGate); return; }
     const shortDb = products.find(pd => minShortfall(pd, cart) > 0);
     if (shortDb) { setToast(t.minBlock(pName(shortDb), shortDb.minQty)); return; }
@@ -1748,10 +1749,11 @@ function Shop({ preview }) {
     );
   };
   const renderCheckout = () => {
-    // Irvine delivery is not offered here (orders get dropped off case by case); 'irvine' and its gate-code field stay for existing orders
+    // "irvine" (the shop brings it) is not offered here; its gate-code field stays for existing orders
     const ways = [
       ["delivery", t.dShip, t.dShipD, afterDisc >= FREE_SHIP ? t.free : shippingFor("delivery", info.zip, afterDisc).shipKnown ? fmt(shippingFor("delivery", info.zip, afterDisc).shipping) : "", I.box],
       ["buena_park", t.dBP, t.dBPD, t.free, I.store],
+      ["irvine_pickup", t.dIP, t.dIPD, t.free, I.pin],
     ];
     const phoneDigits = info.phone.replace(/\D/g, "");
     const who = !!info.name && phoneDigits.length === 10 && isEmail(info.email);
@@ -1760,6 +1762,7 @@ function Shop({ preview }) {
       : deliveryMethod === "irvine"
         ? (who && info.addr && info.city && info.state)
         : (who && info.addr && info.city && info.state && info.zip);
+    const zipRow = hasZip(deliveryMethod); // a parcel and an Irvine pickup also have the apt line and the ZIP box
     return (
       <div style={wrap}>
         {topBar(t.info, () => { setStep(0); window.scrollTo(0, 0); }, !wide && langPill)}
@@ -1785,7 +1788,7 @@ function Shop({ preview }) {
                 ); })}
             </div>
             <h2 style={{ ...H2, margin: "0 2px 4px" }}>{t.who}</h2>
-            <p style={{ fontSize: 13, color: C.mid, margin: "0 2px 14px", lineHeight: 1.5 }}>{t.englishOnly}</p>
+            <p style={{ fontSize: 13, color: C.mid, margin: "0 2px 14px", lineHeight: 1.5 }}>{deliveryMethod === "irvine_pickup" ? t.typeEnglish : t.englishOnly}</p>
             {field("name", t.name, "JANE KIM", "name")}
             {field("phone", t.phone, "(714) 555-0100", "tel")}
             {field("email", t.email, "jane@example.com", "email", "email")}
@@ -1793,14 +1796,14 @@ function Shop({ preview }) {
             {field("ig", t.ig, "@jane.kim", "off")}
             {deliveryMethod !== "buena_park" && (
               <>
-                <div style={{ ...NOTE, margin: "4px 0 12px" }}>{t.addrWarn}</div>
+                <div style={{ ...NOTE, margin: "4px 0 12px" }}>{deliveryMethod === "irvine_pickup" ? t.ipWhy : t.addrWarn}</div>
                 {field("addr", t.addr, "123 MAIN ST", "address-line1")}
-                {deliveryMethod === "delivery" && field("addr2", t.addr2, "APT 204", "address-line2")}
+                {zipRow && field("addr2", t.addr2, "APT 204", "address-line2")}
                 {deliveryMethod === "irvine" && field("gateCode", t.gateCode, "#1234", "off")}
-                <div style={{ display: "grid", gridTemplateColumns: deliveryMethod === "delivery" ? "2fr 1fr 1.3fr" : "2fr 1fr", gap: 8 }}>
+                <div style={{ display: "grid", gridTemplateColumns: zipRow ? "2fr 1fr 1.3fr" : "2fr 1fr", gap: 8 }}>
                   {field("city", t.city, "LOS ANGELES", "address-level2")}
                   {field("state", t.state, "CA", "address-level1")}
-                  {deliveryMethod === "delivery" && field("zip", t.zipShort, "90001", "postal-code")}
+                  {zipRow && field("zip", t.zipShort, "90001", "postal-code")}
                 </div>
               </>
             )}
@@ -1948,10 +1951,11 @@ function Shop({ preview }) {
           <h2 style={{ ...H2, fontSize: 20 }}>{t.confirmTitle}</h2>
           <div style={{ fontSize: 13, color: C.mid, margin: "16px 0 4px" }}>{t.email}</div>
           <div style={{ ...NUM, fontSize: 21, overflowWrap: "anywhere", lineHeight: 1.3 }}>{info.email.trim()}</div>
-          <div style={{ fontSize: 13, color: C.mid, margin: "16px 0 4px" }}>{pickup ? t.dBP : t.confirmAddr}</div>
+          <div style={{ fontSize: 13, color: C.mid, margin: "16px 0 4px" }}>{pickup ? t.dBP : deliveryMethod === "irvine_pickup" ? t.ipAddr : t.confirmAddr}</div>
           <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.5, overflowWrap: "anywhere" }}>
-            {pickup ? t.bpAddr : <>{info.addr}{deliveryMethod === "delivery" && info.addr2 ? `, ${info.addr2}` : ""}<br />{info.city}, {info.state} {info.zip}</>}
+            {pickup ? t.bpAddr : <>{info.addr}{hasZip(deliveryMethod) && info.addr2 ? `, ${info.addr2}` : ""}<br />{info.city}, {info.state} {info.zip}</>}
           </div>
+          {deliveryMethod === "irvine_pickup" && <div style={{ fontSize: 13.5, color: C.mid, marginTop: 6, lineHeight: 1.5 }}>{t.ipLater}</div>}
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: 16 }}>
             <span style={{ fontSize: 14, color: C.mid }}>{t.total}</span>
             <span style={{ ...NUM, fontSize: 22 }}>{fmt(totalNote ? totalNote.total : total)}</span>

@@ -44,7 +44,7 @@ const SKIP_KO = {
   not_found: "일치하는 주문 없음",
   ambiguous: "같은 번호의 주문이 둘 이상",
   duplicate_row: "CSV에 같은 주문이 두 번 있음",
-  not_parcel: "직접 배달·픽업으로 바꾼 주문이라 넣지 않음",
+  not_parcel: "픽업·직접 배달 주문이라 넣지 않음 (택배만 넣어요)",
   tracking_too_long: "송장 번호가 40자보다 김",
   bad_input: "주문 번호나 송장 번호 칸이 비어 있음",
   bad_transition: "지금 주문 상태에서는 송장을 넣을 수 없음",

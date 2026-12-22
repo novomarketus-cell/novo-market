@@ -20,10 +20,14 @@ export const makeRequestId = (c = globalThis.crypto) => {
 // The same rule as the server's (server/lifecycle.js cleanInput).
 export const isEmail = v => { const e = typeof v === "string" ? v.trim() : ""; return e.length > 0 && e.length <= 120 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e); };
 
+// The methods whose form has an apt line and a ZIP box.
+export const hasZip = method => method === "delivery" || method === "irvine_pickup";
+const hasApt = hasZip;
+
 // What POST /api/order create takes. requestId is added by the caller (see keepRequestId).
 export const createPayload = ({ lines, info, deliveryMethod, coupon, lang, expectedTotal, requestId }) => ({
   name: info.name, phone: info.phone, email: String(info.email || "").trim(), igHandle: info.ig || "",
-  deliveryMethod, address: info.addr || "", ...(deliveryMethod === "delivery" && info.addr2 ? { addr2: info.addr2 } : {}), city: info.city || "", state: info.state || "", zip: info.zip || "", gateCode: info.gateCode || "",
+  deliveryMethod, address: info.addr || "", ...(hasApt(deliveryMethod) && info.addr2 ? { addr2: info.addr2 } : {}), city: info.city || "", state: info.state || "", zip: info.zip || "", gateCode: info.gateCode || "",
   lang, promoCode: coupon && coupon.code ? coupon.code : "", expectedTotal, lines,
   ...(requestId ? { requestId } : {}),
 });
@@ -36,8 +40,8 @@ export const keepRequestId = (prev, payload, make = makeRequestId) => {
   // Only what makes a different order counts: the language and the fields the server drops for this delivery method do not.
   const m = rest.deliveryMethod;
   if (m === "buena_park") { rest.address = ""; rest.city = ""; rest.state = ""; }
-  if (m !== "delivery") delete rest.addr2;
-  if (m !== "delivery") rest.zip = "";
+  if (!hasApt(m)) delete rest.addr2;
+  if (!hasZip(m)) rest.zip = "";
   if (m !== "irvine") rest.gateCode = "";
   const sig = JSON.stringify(rest);
   return prev && prev.sig === sig ? prev : { sig, id: make() };
@@ -54,19 +58,19 @@ export const failKind = e => {
 
 // Which order-form fields are empty or wrong, for the red note under each field. Returns { field: errorKey }, empty when the form is fine.
 // The same rules as the "Place order" checks: a name, a 10-digit phone, an email, and for shipping a street, city, state and a 5-digit ZIP
-// (Irvine drop-off: street, city, state and gate code; pickup: no address).
+// (Irvine pickup: the same as shipping; Irvine drop-off: street, city, state and gate code; Buena Park pickup: no address).
 export const CHECKOUT_FIELD_ORDER = ["name", "phone", "email", "addr", "gateCode", "city", "state", "zip"];
 export const checkoutErrors = (info, method) => {
   const e = {}; const s = k => String((info && info[k]) || "").trim();
   if (!s("name")) e.name = "name";
   if (s("phone").replace(/\D/g, "").length < 10) e.phone = "phone";
   if (!isEmail(info && info.email)) e.email = "email";
-  if (method === "delivery" || method === "irvine") {
+  if (hasZip(method) || method === "irvine") {
     if (!s("addr")) e.addr = "addr";
     if (!s("city")) e.city = "city";
     if (!s("state")) e.state = "state";
   }
-  if (method === "delivery" && s("zip").length < 5) e.zip = "zip";
+  if (hasZip(method) && s("zip").length < 5) e.zip = "zip";
   if (method === "irvine" && !s("gateCode")) e.gateCode = "gateCode";
   return e;
 };

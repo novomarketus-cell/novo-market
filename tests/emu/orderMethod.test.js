@@ -166,6 +166,51 @@ test("a tracking upload leaves an order the owner switched to a hand-over alone"
   assert.equal(sent.length, 0);
 });
 
+test("a tracking upload also leaves an order that was placed as a pickup or a drop-off", async () => {
+  const forms = [
+    { deliveryMethod: "buena_park", address: "", city: "", state: "", zip: "", expectedTotal: 20 },
+    { deliveryMethod: "irvine", gateCode: "#1", zip: "", expectedTotal: 20 },
+    { deliveryMethod: "irvine_pickup", expectedTotal: 20 },
+  ];
+  const orders = [];
+  for (const f of forms) orders.push(await paid(f));
+  const rows = orders.map((o, i) => ({ orderNum: o.orderNum, trackingNum: `1Z00${i}` }));
+  const r = await admin({ action: "tracking", rows });
+  assert.deepEqual(r.body, { matched: [], skipped: orders.map(o => ({ orderNum: o.orderNum, reason: "not_parcel" })) });
+  for (const o of orders) {
+    const doc = await orderDoc(o.id);
+    assert.equal(doc.status, "confirmed");
+    assert.equal(doc.trackingNum, "");
+  }
+  assert.equal(sent.length, 0);
+  // handed over, a number still has nothing to track
+  await act(orders[0].id, "deliver");
+  assert.equal((await admin({ action: "tracking", rows: [rows[0]] })).body.skipped[0].reason, "not_parcel");
+});
+
+test("an Irvine pickup: free, address and ZIP required, and the owner can say the shop brings it", async () => {
+  for (const over of [{ zip: "" }, { address: "" }, { city: "" }]) {
+    const r = await customer({ action: "create", ...valid({ deliveryMethod: "irvine_pickup", expectedTotal: 20, ...over }) });
+    assert.equal(r.body.error, "bad_input", JSON.stringify(over));
+  }
+  const o = await paid({ deliveryMethod: "irvine_pickup", address: "1 Far Away Rd", city: "Los Angeles", zip: "90001", expectedTotal: 20 });
+  const before = await orderDoc(o.id);
+  assert.equal(before.shipping, 0);
+  assert.equal(before.total, 20);
+  assert.equal(before.customer.zip, "90001");
+  assert.equal((await change(o.id, "irvine")).status, 200);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].subject, `[NOVO MARKET] We'll bring order ${o.orderNum} to you`);
+  assert.ok(!sent[0].text.includes("FAR AWAY"));
+  const after = await orderDoc(o.id);
+  for (const k of ["deliveryMethod", "shipping", "total", "subtotal", "status", "stockDeducted"]) assert.deepEqual(after[k], before[k], k);
+  const view = (await customer({ action: "get", token: o.token })).body.view;
+  assert.equal(view.deliveryMethod, "irvine_pickup");
+  assert.equal(view.fulfillMethod, "irvine");
+  const other = await paid();
+  assert.equal((await change(other.id, "irvine_pickup")).body.error, "bad_input");
+});
+
 test("a switched order is finished with the usual 'delivered' action; a switch to parcel ships with mail", async () => {
   const a = await paid();
   await change(a.id, "irvine");

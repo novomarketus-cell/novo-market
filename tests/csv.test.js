@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { csvCell, csvRow, SHIPPING_HEAD, shippingRow, shippingCsv } from "../src/csv.js";
+import { csvCell, csvRow, SHIPPING_HEAD, shippingRow, shippingCsv, parseCsv, trackingRows } from "../src/csv.js";
 
 test("plain text and numbers are written as they are", () => {
   assert.equal(csvCell("Kim"), "Kim");
@@ -58,4 +58,32 @@ test("the shipping CSV puts addr2 in the Address 2 column, and an order without 
   assert.equal(b.split(",").pop(), "");
   assert.equal(shippingRow({ orderNum: "N-2" }).length, SHIPPING_HEAD.length); // an old order with almost nothing in it
   assert.equal(shippingCsv([{ ...o, customer: { ...o.customer, addr2: "=1+1" } }]).split("\n")[1].split(",").pop(), "'=1+1"); // a spreadsheet formula is defused
+});
+
+test("reading a CSV keeps commas, quotes and line breaks inside quotes, with CRLF or LF rows", () => {
+  const text = '﻿Order Number,Name,Address,Tracking Number\r\nNM-1,"KIM, JANE","1 A ST ""REAR""\r\nBLDG 2",1Z1\r\n\r\nNM-2,LEE,2 B ST,1Z2\n';
+  assert.deepEqual(parseCsv(text), [
+    ["Order Number", "Name", "Address", "Tracking Number"],
+    ["NM-1", "KIM, JANE", '1 A ST "REAR"\r\nBLDG 2', "1Z1"],
+    ["NM-2", "LEE", "2 B ST", "1Z2"],
+  ]);
+});
+
+test("a quote inside an unquoted cell is an ordinary character; a quote that never closes is unreadable", () => {
+  assert.deepEqual(parseCsv('a,12" pan,c'), [["a", '12" pan', "c"]]);
+  assert.deepEqual(parseCsv('a, "b,c" ,d'), [["a", "b,c ", "d"]]);
+  assert.deepEqual(parseCsv("a,,\n"), [["a", "", ""]]);
+  assert.equal(parseCsv('a,"b\nNM-1,1Z1'), null);
+});
+
+test("tracking rows come from the Order and Tracking columns, whatever else holds commas", () => {
+  const text = 'Order Code,Order Number,Name,Tracking Number\r\nX1,NM-1,"KIM, JANE",9400 1111\r\nX2,NM-2,LEE,\r\nX3,,PARK,1Z3\r\n';
+  assert.deepEqual(trackingRows(text), { rows: [{ orderNum: "NM-1", trackingNum: "9400 1111" }] });
+});
+
+test("why a tracking file gives no rows", () => {
+  assert.equal(trackingRows("Order Number,Tracking Number").error, "empty");
+  assert.equal(trackingRows("Name,Total\nA,1").error, "no_columns");
+  assert.equal(trackingRows("Order Number,Tracking Number\nNM-1,").error, "no_rows");
+  assert.equal(trackingRows('Order Number,Tracking Number\nNM-1,"1Z').error, "unreadable");
 });

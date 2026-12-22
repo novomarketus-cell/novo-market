@@ -7,7 +7,7 @@ import PDFDocument from "pdfkit";
 import { fileURLToPath } from "node:url";
 import { originalMethod, fulfillMethodOf } from "../src/fulfill.js";
 import { activeRefunds, refundedTotal, reasonText, cents, METHOD_LABEL } from "../src/refunds.js";
-import { VENMO, ZELLE, PICKUP_ADDRESS, PICKUP_HOURS, oneLine, money, pacificTime, dayOnly, dropOffLine } from "./mailTemplates.js";
+import { VENMO, ZELLE, PICKUP_ADDRESS, PICKUP_HOURS, oneLine, money, pacificTime, dayOnly, dropOffLine, pickupLaterLine } from "./mailTemplates.js";
 
 const FONTS = {
   regular: fileURLToPath(new URL("./fonts/NovoReceiptSans-Regular.ttf", import.meta.url)),
@@ -15,8 +15,8 @@ const FONTS = {
 };
 const C = { ink: "#1D1D1F", sub: "#6E6E73", line: "#D2D2D7", pri: "#2E7D45" };
 const METHOD_NAME = {
-  ko: { delivery: "택배", irvine: "직접 배달", buena_park: "부에나파크 픽업" },
-  en: { delivery: "Parcel", irvine: "Drop-off by us", buena_park: "Pickup in Buena Park" },
+  ko: { delivery: "택배", irvine: "직접 배달", buena_park: "부에나파크 픽업", irvine_pickup: "얼바인 픽업" },
+  en: { delivery: "Parcel", irvine: "Drop-off by us", buena_park: "Pickup in Buena Park", irvine_pickup: "Irvine pickup" },
 };
 
 // "결제: Zelle · 12월 22일 입금 확인", with what is known; null when neither the method nor the day is.
@@ -56,7 +56,9 @@ export const pdfModel = (kind, o, now) => {
   if (refunds.length) sums.push([en ? "Total after refunds" : "환불 후 금액", money((cents(o.total) - cents(refundedTotal(o))) / 100), true]);
 
   const sections = [];
-  const how = [METHOD_NAME[L][method]];
+  // An Irvine pickup the shop brings has no method name on it, only the sentence below.
+  const how = method === "irvine" && originalMethod(o) === "irvine_pickup" ? [] : [METHOD_NAME[L][method]];
+  if (method === "irvine_pickup" && o.status !== "shipped" && o.status !== "delivered") how.push(pickupLaterLine(en));
   if (method === "buena_park") how.push(PICKUP_ADDRESS, `${en ? "Hours" : "영업시간"}: ${PICKUP_HOURS[L]}`);
   if (method === "irvine") how.push(dropOffLine(en));
   if (receipt) {

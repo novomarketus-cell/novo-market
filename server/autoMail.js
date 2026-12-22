@@ -49,7 +49,7 @@ export const previewRefund = async (db, { orderId, ...fields } = {}, now) => {
 export const previewMail = ({ type, lang, method = "delivery", now }) => {
   if (!AUTO_TYPES.includes(type)) return fail("bad_input", { field: "type" });
   if (!["ko", "en"].includes(lang)) return fail("bad_input", { field: "lang" });
-  if (!(type === "methodChanged" ? METHODS : ["delivery", "buena_park"]).includes(method)) return fail("bad_input", { field: "method" });
+  if (!(type === "methodChanged" ? [...METHODS, "bring"] : ["delivery", "buena_park", "irvine_pickup"]).includes(method)) return fail("bad_input", { field: "method" });
   return { ok: true, ...autoMailContent(type, sampleOrder({ type, lang, method, now })) };
 };
 

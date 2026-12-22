@@ -110,8 +110,11 @@ function Preview({ onClose }) {
   const [res, setRes] = useState(null); // { subject, text } | { error }
   const changing = type === "methodChanged";
   const hasPickup = changing || type === "order" || type === "receipt";
-  // The drop-off is only a choice for the change mail: leaving that type falls back to the parcel.
-  const shown = method === "irvine" && !changing ? "delivery" : method;
+  // Some choices exist for one kind of mail only: elsewhere they fall back to the parcel.
+  const ways = changing
+    ? [["delivery", "📦 택배"], ["irvine", "🏠 직접 배달"], ["buena_park", "🏪 픽업"], ["bring", "🤝 픽업→가져다드림"]]
+    : [["delivery", "📦 택배"], ["buena_park", "🏪 픽업"], ["irvine_pickup", "🤝 얼바인 픽업"]];
+  const shown = ways.some(([k]) => k === method) ? method : "delivery";
   useEffect(() => {
     let live = true;
     setRes(null);
@@ -123,7 +126,7 @@ function Preview({ onClose }) {
     <h3 style={{ margin: "0 0 10px", fontSize: 17 }}>문구 미리보기</h3>
     <Segmented style={SEG_GAP} label="메일 종류" items={AUTO_TYPES.map(t => [t, TYPE_KO[t]])} value={type} onChange={setType} />
     <Segmented style={SEG_GAP} label="언어" items={[["ko", "한국어"], ["en", "English"]]} value={lang} onChange={setLang} />
-    {hasPickup && <Segmented style={SEG_GAP} label="받는 방법" items={[["delivery", "📦 택배"], ...(changing ? [["irvine", "🏠 직접 배달"]] : []), ["buena_park", "🏪 픽업"]]} value={shown} onChange={setMethod} />}
+    {hasPickup && <Segmented style={changing ? { ...SEG_GAP, display: "grid", gridTemplateColumns: "1fr 1fr" } : SEG_GAP} label="받는 방법" items={ways} value={shown} onChange={setMethod} />}
     <div style={{ fontSize: 12, color: C.tLight, margin: "0 2px 8px" }}>가짜 표본 주문으로 만든 글이에요. 아무에게도 보내지 않아요.</div>
     {!res && <div role="status" style={{ fontSize: 13, color: C.tLight, padding: 12 }}>불러오는 중…</div>}
     {res && res.error && <div role="alert" style={alertText}>⚠ {res.error}</div>}
