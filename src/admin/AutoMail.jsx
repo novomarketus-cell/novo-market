@@ -3,7 +3,7 @@
 // what was sent or failed arrives with the orders themselves (order.autoMail).
 import React, { useState, useEffect, useCallback } from "react";
 import { C, BTN44, GHOST44 } from "./theme";
-import { Pill, LatePill, Sheet, useWide } from "./ui";
+import { Pill, LatePill, Sheet, Segmented, useWide } from "./ui";
 import { fmtOrderAt } from "./adminLogic";
 import { errKo } from "../adminOrders";
 import { adminApi } from "../api";
@@ -100,11 +100,7 @@ export function AutoMailRows({ o, now }) {
   </div>;
 }
 
-function Seg({ items, value, onChange, label }) {
-  return <div role="group" aria-label={label} style={{ display: "flex", background: "#E4E7EC", borderRadius: 12, padding: 3, gap: 3, marginBottom: 8 }}>
-    {items.map(([k, l]) => <button key={k} aria-pressed={value === k} onClick={() => onChange(k)} style={{ flex: 1, minHeight: 44, borderRadius: 10, border: "none", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit", background: value === k ? "#FFF" : "none", color: value === k ? C.text : C.tLight }}>{l}</button>)}
-  </div>;
-}
+const SEG_GAP = { marginBottom: 8 };
 
 function Preview({ onClose }) {
   const wide = useWide();
@@ -125,9 +121,9 @@ function Preview({ onClose }) {
   }, [type, lang, shown, hasPickup]);
   return <Sheet onClose={onClose} label="자동 메일 문구 미리보기" wide={wide}>
     <h3 style={{ margin: "0 0 10px", fontSize: 17 }}>문구 미리보기</h3>
-    <Seg label="메일 종류" items={AUTO_TYPES.map(t => [t, TYPE_KO[t]])} value={type} onChange={setType} />
-    <Seg label="언어" items={[["ko", "한국어"], ["en", "English"]]} value={lang} onChange={setLang} />
-    {hasPickup && <Seg label="받는 방법" items={[["delivery", "📦 택배"], ...(changing ? [["irvine", "🏠 직접 배달"]] : []), ["buena_park", "🏪 픽업"]]} value={shown} onChange={setMethod} />}
+    <Segmented style={SEG_GAP} label="메일 종류" items={AUTO_TYPES.map(t => [t, TYPE_KO[t]])} value={type} onChange={setType} />
+    <Segmented style={SEG_GAP} label="언어" items={[["ko", "한국어"], ["en", "English"]]} value={lang} onChange={setLang} />
+    {hasPickup && <Segmented style={SEG_GAP} label="받는 방법" items={[["delivery", "📦 택배"], ...(changing ? [["irvine", "🏠 직접 배달"]] : []), ["buena_park", "🏪 픽업"]]} value={shown} onChange={setMethod} />}
     <div style={{ fontSize: 12, color: C.tLight, margin: "0 2px 8px" }}>가짜 표본 주문으로 만든 글이에요. 아무에게도 보내지 않아요.</div>
     {!res && <div role="status" style={{ fontSize: 13, color: C.tLight, padding: 12 }}>불러오는 중…</div>}
     {res && res.error && <div role="alert" style={alertText}>⚠ {res.error}</div>}

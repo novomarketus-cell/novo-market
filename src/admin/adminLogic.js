@@ -180,7 +180,7 @@ export const SHIP_REASONS = [
 export const orderLang = o => (o && o.lang === "en" ? "en" : "ko");
 export const money = n => `$${(Number(n) || 0).toFixed(2)}`;
 // The payment line of an order's detail. "" when the order says nothing about a payment.
-const PAY_NAME = { venmo: "Venmo", zelle: "Zelle", cash: "Cash" };
+export const PAY_NAME = { venmo: "Venmo", zelle: "Zelle", cash: "Cash" };
 export const paymentText = o => {
   const method = o.paymentMethod ? PAY_NAME[o.paymentMethod] || o.paymentMethod : "";
   const sender = o.senderName ? `보낸 사람 ${o.senderName}` : method ? "보낸 사람 이름 없음" : "";

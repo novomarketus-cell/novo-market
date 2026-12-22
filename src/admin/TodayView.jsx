@@ -1,6 +1,6 @@
 import React from "react";
 import { C, BTN44 } from "./theme";
-import { isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, lowItems, money } from "./adminLogic";
+import { isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, lowItems, money, PAY_NAME } from "./adminLogic";
 import { ageText } from "../adminOrders";
 
 const card = { background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14 };
@@ -32,7 +32,7 @@ export default function TodayView({ orders, products, now, sales, go }) {
         const at = iPaidAtMs(o);
         return <button key={o._docId} onClick={() => go({ tab: "submitted", orderId: o._docId })} style={{ display: "flex", alignItems: "center", gap: 10, background: "#FFF", border: "none", borderRadius: 12, padding: "10px 12px", marginTop: 8, minHeight: 56, width: "100%", textAlign: "left", cursor: "pointer", fontFamily: "inherit" }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.senderName || "(보낸 사람 없음)"} <span style={{ fontWeight: 500, color: C.tLight }}>· {o.paymentMethod || "-"}</span></div>
+            <div style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.senderName || "(보낸 사람 없음)"} <span style={{ fontWeight: 500, color: C.tLight }}>· {PAY_NAME[o.paymentMethod] || o.paymentMethod || "-"}</span></div>
             <div style={{ fontSize: 12, color: C.tLight, marginTop: 2 }}>I Paid {at ? `${ageText(at, now)} 전` : "시각 모름"} · {o.customer && o.customer.name} {o.orderNum}</div>
           </div>
           <b style={{ fontSize: 17 }}>{money(o.total)}</b>

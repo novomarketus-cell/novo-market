@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { C, INP } from "./theme";
 import { lowItems, LOW_STOCK } from "./adminLogic";
+import { Segmented } from "./ui";
 
 const keyOf = (pid, variant) => `${pid}\u0000${variant ?? ""}`;
 
@@ -39,10 +40,9 @@ export default function StockView({ products, onChange, marks, heldMap, low, set
   const ql = q.trim().toLowerCase();
   const rows = active.filter(p => (!low || lowPids.has(p.id)) && (!ql || [p.nameKo, p.nameEn, p.brand].some(s => (s || "").toLowerCase().includes(ql))))
     .sort((a, b) => (typeof a.order === "number" ? a.order : 9999) - (typeof b.order === "number" ? b.order : 9999));
-  const seg = (on, l, click) => <button onClick={click} style={{ flex: 1, minHeight: 44, borderRadius: 10, border: "none", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit", background: on ? "#FFF" : "none", color: on ? C.text : C.tLight, boxShadow: on ? "0 1px 3px rgba(0,0,0,.1)" : "none" }}>{l}</button>;
   return <div>
-    <div style={{ display: "flex", background: "#E4E7EC", borderRadius: 12, padding: 3, gap: 3, marginBottom: 10 }}>{seg(!low, `전체 ${active.length}`, () => setLow(false))}{seg(low, `부족·품절만 ${lowCount}`, () => setLow(true))}</div>
-    <input value={q} onChange={e => setQ(e.target.value)} placeholder="상품명·브랜드 검색" style={{ ...INP, minHeight: 44, fontSize: 15, marginBottom: 10 }} />
+    <Segmented label="재고 거르기" style={{ marginBottom: 10 }} value={!!low} onChange={setLow} items={[[false, `전체 ${active.length}`], [true, `부족·품절만 ${lowCount}`]]} />
+    <input value={q} onChange={e => setQ(e.target.value)} placeholder="상품명·브랜드 검색" style={{ ...INP, marginBottom: 10 }} />
     {rows.map(p => Array.isArray(p.variants) && p.variants.length
       ? <div key={p.id} style={{ marginBottom: 4 }}>
         <div style={{ fontWeight: 700, fontSize: 13, margin: "6px 2px" }}>{p.brand && <span style={{ color: C.accent, fontSize: 11, marginRight: 4 }}>{p.brand}</span>}{p.nameKo}</div>

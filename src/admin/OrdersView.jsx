@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { C, INP, BTN44, GHOST44 } from "./theme";
-import { Pill, LatePill, useWide } from "./ui";
+import { Pill, LatePill, Segmented, useWide } from "./ui";
 import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, hasAnyNotice, TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt, paymentText } from "./adminLogic";
 import { toMs, ageText, errKo } from "../adminOrders";
 import { AutoMailPill, AutoMailRows, MailOption } from "./AutoMail";
@@ -16,9 +16,6 @@ const methodIcon = o => (fulfillMethodOf(o) === "irvine" ? "🏠" : isShip(o) ? 
 const trackUrl = t => { const s = t.trim(); return s.toUpperCase().startsWith("1Z") ? `https://www.ups.com/track?tracknum=${s}` : s.length >= 20 ? `https://tools.usps.com/go/TrackConfirmAction?tLabels=${s}` : `https://www.fedex.com/fedextrack/?trknbr=${s}`; };
 const REVERT_TO = { payment_submitted: "미입금", preparing: "결제 확인" }; // the only steps back the server allows
 
-function Seg({ items, value, onChange }) {
-  return <div style={{ display: "flex", background: "#E4E7EC", borderRadius: 12, padding: 3, gap: 3 }}>{items.map(([k, l]) => <button key={k} onClick={() => onChange(k)} style={{ flex: 1, minHeight: 44, borderRadius: 10, border: "none", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit", background: value === k ? "#FFF" : "none", color: value === k ? C.text : C.tLight, boxShadow: value === k ? "0 1px 3px rgba(0,0,0,.1)" : "none" }}>{l}</button>)}</div>;
-}
 const KV = ({ icon, children }) => <div style={{ display: "flex", gap: 8, fontSize: 14, padding: "3px 0", alignItems: "flex-start" }}><span style={{ width: 20, flex: "none" }}>{icon}</span><span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{children}</span></div>;
 
 // Admin memo for one order (the customer never sees it). Saves by itself 0.8 s after typing stops, or when the box loses focus.
@@ -96,7 +93,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
       <KV icon="✉️">{o.email || <span style={{ color: C.tLight }}>이메일 없음</span>}</KV>
       {o.igHandle && <KV icon="📷">@{o.igHandle}</KV>}
       <KV icon={isShip(o) ? "📍" : methodIcon(o)}>{addressLine(o) || <span style={{ color: C.tLight }}>{fulfillMethodOf(o) === "irvine" ? "얼바인 배달 (주소 없음)" : "주소 없음"}</span>}{o.customer && o.customer.gateCode ? ` · Gate: ${o.customer.gateCode}` : ""}</KV>
-      {o.trackingNum && <KV icon="🚚"><a href={trackUrl(o.trackingNum)} target="_blank" rel="noopener noreferrer" style={{ color: "#7A4BB0", fontWeight: 600 }}>{o.trackingNum} →</a></KV>}
+      {o.trackingNum && <KV icon="🚚"><a href={trackUrl(o.trackingNum)} target="_blank" rel="noopener noreferrer" style={{ color: "#7A4BB0", fontWeight: 600, display: "inline-flex", alignItems: "center", minHeight: 44, margin: "-10px 0" }}>{o.trackingNum} →</a></KV>}
       {paymentText(o) && <KV icon="💳">{paymentText(o)}{paidAt ? ` · I Paid ${ageText(paidAt, now)} 전` : ""}</KV>}
     </div>
     <div>
@@ -179,13 +176,13 @@ export function OrdersList({ orders, now, tab, setTab, meth, setMeth, q, setQ, o
   return <div>
     <div style={{ ...card, display: "flex", alignItems: "center", gap: 8, padding: "0 12px", minHeight: 48, borderRadius: 12 }}>
       <span aria-hidden="true">🔎</span>
-      <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="주문번호·이름·전화·보낸 사람·이메일·송장" aria-label="주문 검색" autoComplete="off" style={{ flex: 1, border: "none", outline: "none", font: "inherit", fontSize: 15, minHeight: 44, background: "none", minWidth: 0 }} />
+      <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="주문번호·이름·전화·보낸 사람·이메일·송장" aria-label="주문 검색" autoComplete="off" style={{ flex: 1, border: "none", outline: "none", font: "inherit", fontSize: 16, minHeight: 44, background: "none", minWidth: 0 }} />
     </div>
     <div style={{ fontSize: 12, color: C.tLight, margin: "6px 4px 10px" }}>보낸 사람 이름(Venmo/Zelle), 이메일, 송장 번호로도 찾아요.</div>
     <div role="tablist" aria-label="주문 상태" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "2px 0 10px", scrollbarWidth: "none" }}>
       {TABS.map(t => { const on = tab === t.k && !query; return <button key={t.k} role="tab" aria-selected={on} onClick={() => { setQ(""); setTab(t.k); setOpenId(null); }} style={{ flex: "none", minHeight: 44, padding: "0 14px", borderRadius: 22, background: on ? C.primary : "#FFF", border: `1px solid ${on ? C.primary : C.border}`, fontSize: 13, fontWeight: 600, color: on ? "#FFF" : C.tLight, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}>{t.l} <span style={{ fontSize: 12, fontWeight: t.warn && counts[t.k] ? 700 : 500, color: on ? "#FFF" : t.warn && counts[t.k] ? C.danger : "inherit" }}>{counts[t.k]}</span></button>; })}
     </div>
-    <div style={{ marginBottom: 12 }}><Seg items={[["all", "전체"], ["ship", "📦 택배"], ["pickup", "🏪 픽업·배달"]]} value={meth} onChange={setMeth} /></div>
+    <div style={{ marginBottom: 12 }}><Segmented label="받는 방법 거르기" items={[["all", "전체"], ["ship", "📦 택배"], ["pickup", "🏪 픽업·배달"]]} value={meth} onChange={setMeth} /></div>
     {!query && tab === "arch" && <div style={{ fontSize: 12, color: C.tLight, margin: "0 4px 10px" }}>보관한 주문은 다른 탭에 안 보여요. 검색에는 나와요.</div>}
     {query && <div style={{ fontSize: 12, color: C.tLight, margin: "0 4px 10px" }}>모든 탭에서 “{query}” 검색 · {rows.length}건</div>}
     {!query && (tab === "ship" || tab === "pickup") && <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
@@ -265,7 +262,7 @@ export function BulkShipView({ orders, ids, onBack, run, ask }) {
       <b>주문마다 송장번호를 넣어 주세요</b>
       <div style={{ fontSize: 12, color: C.tLight, margin: "4px 0 10px" }}>송장이 없는 주문은 이번에 발송하지 않고 남겨 둬요. 확인은 마지막에 한 번만 받아요.</div>
       <div style={lbl}>CSV로 붙여넣기 (주문번호,송장번호)</div>
-      <textarea value={csv} onChange={e => setCsv(e.target.value)} placeholder="N-1045,9400 1118 9922 3300 0001 11" style={{ ...INP, minHeight: 70, fontSize: 14 }} />
+      <textarea value={csv} onChange={e => setCsv(e.target.value)} placeholder="N-1045,9400 1118 9922 3300 0001 11" style={{ ...INP, minHeight: 70 }} />
       <button onClick={apply} disabled={!csv.trim()} style={{ ...GHOST44, width: "100%", marginTop: 8, opacity: csv.trim() ? 1 : 0.5 }}>CSV 적용</button>
       <div aria-live="polite" style={{ fontSize: 12, color: "#1E7D46", fontWeight: 600, marginTop: 4, minHeight: 16 }}>{csvMsg}</div>
     </div>

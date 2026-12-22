@@ -71,7 +71,7 @@ export function quickEdit(p, field, input, variant) {
 
 // ---- History ----
 export const FIELD_KO = {
-  category: "카테고리", brand: "브랜드", nameKo: "제품명(한국어)", nameEn: "제품명(영어)", price: "가격", sale: "세일", salePrice: "세일가", active: "판매",
+  category: "카테고리", brand: "브랜드", nameKo: "상품명(한국어)", nameEn: "상품명(영어)", price: "가격", sale: "세일", salePrice: "세일가", active: "판매",
   tiered: "수량별 할인", mixMatch: "옵션 섞어 수량 합산", minQty: "최소 구매 수량", packStep: "묶음 단위", descKo: "설명(한국어)", descEn: "설명(영어)",
   tags: "태그", relatedIds: "함께 보면 좋은 상품", ageMonths: "월령", ingredientsKo: "원재료(한국어)", ingredientsEn: "원재료(영어)", allergens: "알레르기",
   allergenNoteKo: "알레르기 메모(한국어)", allergenNoteEn: "알레르기 메모(영어)", storageKo: "보관 방법(한국어)", storageEn: "보관 방법(영어)",

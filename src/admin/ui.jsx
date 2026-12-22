@@ -22,6 +22,14 @@ export const Pill = ({ status, children, bg, fg }) => {
 };
 export const LatePill = ({ children }) => <Pill bg={C.dLight} fg={C.danger}>{children}</Pill>;
 
+// The segmented switch used on every screen. items = [[key, label]]; more than four go into rows of three.
+export function Segmented({ items, value, onChange, label, style }) {
+  const layout = items.length > 4 ? { display: "grid", gridTemplateColumns: "repeat(3, 1fr)" } : { display: "flex" };
+  return <div role="group" aria-label={label} style={{ ...layout, background: "#E4E7EC", borderRadius: 12, padding: 3, gap: 3, ...style }}>
+    {items.map(([k, l]) => <button key={String(k)} type="button" aria-pressed={value === k} onClick={() => onChange(k)} style={{ flex: 1, minWidth: 0, minHeight: 44, padding: "0 4px", borderRadius: 10, border: "none", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit", whiteSpace: "nowrap", background: value === k ? "#FFF" : "none", color: value === k ? C.text : C.tLight, boxShadow: value === k ? "0 1px 3px rgba(0,0,0,.1)" : "none" }}>{l}</button>)}
+  </div>;
+}
+
 // A page-level sheet (never window.alert / confirm). Esc and a tap on the dark area close it.
 export function Sheet({ children, onClose, label, wide }) {
   const ref = useRef(null);
@@ -109,7 +117,7 @@ export function MessageSheet({ order: o, kind, onClose, send, now, wide }) {
       {seg("en", `English${orderLang(o) === "en" ? " (손님 언어) ✓" : ""}`, lang === "en", () => { setLang("en"); regen("en", reason); })}
     </div>
     <div style={{ fontSize: 11, fontWeight: 700, color: C.tLight, marginBottom: 4 }}>미리보기 · 고칠 수 있어요</div>
-    <textarea ref={area} value={text} onChange={e => { setText(e.target.value); setCopied(false); setAgain(false); }} style={{ ...INP, minHeight: 160, fontSize: 14, lineHeight: 1.5, resize: "vertical" }} />
+    <textarea ref={area} value={text} onChange={e => { setText(e.target.value); setCopied(false); setAgain(false); }} style={{ ...INP, minHeight: 160, lineHeight: 1.5, resize: "vertical" }} />
     <div style={{ fontSize: 12, color: tooLong ? C.danger : C.tLight, margin: "6px 2px 10px", lineHeight: 1.5 }}>
       {!pay && "도착 날짜나 도착까지 걸리는 기간은 쓰지 않아요. "}
       {o.email ? <>받는 곳: ✉️ {o.email} (제목은 서버가 정해요)</> : <>이메일이 없는 주문이에요{o.igHandle ? ` · 인스타 @${o.igHandle}` : ""}{o.phone ? ` · ${o.phone}` : ""}. “문구 복사”로 문자·카톡·DM에 붙여 넣어 주세요.</>}
