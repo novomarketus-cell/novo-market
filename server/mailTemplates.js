@@ -1,5 +1,5 @@
-// The plain-text words of the automatic customer mails (order, receipt, shipped), Korean or English.
-// The order mail can be caused by anyone, to any address: nothing a customer typed freely goes into any of the three
+// The plain-text words of the automatic customer mails (order, receipt, shipped, payment not found), Korean or English.
+// The order mail can be caused by anyone, to any address: nothing a customer typed freely goes into any of them
 // (no name, address, sender name, Instagram ID, coupon code). Item names come from the product documents
 // (computeTotals), the order number and link from the server. Pure: no Firebase, no network.
 import { trackUrl } from "../src/autoMailRules.js";
@@ -89,6 +89,31 @@ const BUILD = {
       ],
     };
   },
+  // The owner did not find the payment. Worded so that nobody is blamed, and so that nobody pays twice.
+  notFound: (o, en, id) => ({
+    subject: en ? `[NOVO MARKET] Checking your payment for order ${id}` : `[NOVO MARKET] 주문 ${id} 입금 확인 부탁드려요`,
+    blocks: [
+      [
+        en ? "We haven't found your payment yet. Could you take a quick look?" : "입금을 아직 찾지 못했어요. 번거로우시겠지만 한 번만 확인해 주세요.",
+        `${en ? "Order number" : "주문번호"}: ${id}`,
+        `${en ? "Amount" : "금액"}: ${money(o.total)}`,
+      ],
+      [
+        en ? "Please check:" : "확인해 주세요",
+        `- ${en ? "Sent to" : "받는 계정"}: Venmo ${VENMO} ${en ? "or" : "또는"} Zelle ${ZELLE}`,
+        `- ${en ? "Amount" : "보낸 금액"}: ${money(o.total)}`,
+        en ? `- Order number ${id} in the memo` : `- 메모에 주문번호 ${id}`,
+      ],
+      [
+        o.payDeadline ? `${en ? "New payment deadline" : "새 입금 기한"}: ${pacificTime(o.payDeadline, en)}` : null,
+        en
+          ? "Already sent it? Please don't send it again. Just reply to this email with the name on your Venmo or Zelle and we'll look for it."
+          : "이미 보내셨다면 다시 보내지 마시고, 이 메일에 Venmo·Zelle에 표시되는 이름을 답장해 주세요. 찾아볼게요.",
+        o.token ? (en ? "If you haven't sent it yet, tap \"I sent it\" on your order page after you do." : "아직 보내기 전이라면, 송금하신 뒤 주문 페이지에서 \"송금했어요\" 버튼을 눌러 주세요.") : null,
+        linkLine(o, en),
+      ],
+    ],
+  }),
 };
 
 // order: a plain order (times in ms). -> { subject, text }
@@ -108,7 +133,7 @@ export const sampleOrder = ({ type, lang, method = "delivery", now }) => {
   const shipping = method === "delivery" ? 9 : 0;
   return {
     orderNum: "NM-0000", token: "sample-preview", lang: en ? "en" : "ko", deliveryMethod: method,
-    status: type === "order" ? "pending_payment" : type === "receipt" ? "confirmed" : "shipped",
+    status: type === "order" || type === "notFound" ? "pending_payment" : type === "receipt" ? "confirmed" : "shipped",
     items: [
       { name: en ? "Baby Noodles" : "아이국수", price: 8.5, qty: 2 },
       { name: en ? "Carrot Sweet Potato" : "당근구마", price: 10, qty: 1 },

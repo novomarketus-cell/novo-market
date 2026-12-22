@@ -103,7 +103,7 @@ export default function OrderView({ view, t, lang, ui, link, saved, paying, payE
           {view.trackingNum && <button type="button" onClick={() => window.open(trackUrl(view.trackingNum), "_blank", "noopener")} style={{ ...PILL, marginTop: 14, color: C.pri, boxShadow: `inset 0 0 0 1.5px ${C.pri}`, display: "inline-flex", alignItems: "center", gap: 4 }}>{t.track} {view.trackingNum}<Ico size={14}>{I.next}</Ico></button>}
           <div style={{ ...CARD, padding: "16px 16px 14px", marginTop: 18 }}>
             <div style={{ fontSize: 15, fontWeight: 700 }}>{t.ovLinkTitle}</div>
-            <div style={{ fontSize: 13, color: C.mid, marginTop: 4, lineHeight: 1.5 }}>{t.ovLinkNote}</div>
+            <div style={{ fontSize: 13, color: C.mid, marginTop: 4, lineHeight: 1.5 }}>{t.ovLinkNote}{view.emailed ? ` ${t.ovLinkMailed}` : ""}</div>
             <div style={{ ...NUM, fontSize: 12.5, fontWeight: 600, background: C.fill, borderRadius: 12, padding: "10px 12px", marginTop: 10, overflowWrap: "anywhere", userSelect: "all" }}>{link}</div>
             <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
               <button type="button" onClick={() => onCopy(link)} style={{ ...PILL, color: C.pri, boxShadow: `inset 0 0 0 1.5px ${C.pri}` }}>{t.ovCopyLink}</button>

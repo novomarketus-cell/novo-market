@@ -9,8 +9,8 @@ import { errKo } from "../adminOrders";
 import { adminApi } from "../api";
 import { AUTO_TYPES, autoMailRows, autoMailProblems, autoMailState } from "../autoMailRules";
 
-const TYPE_KO = { order: "주문서", receipt: "영수증", shipped: "발송 알림" };
-const BUTTON_KO = { order: "주문서 메일", receipt: "영수증 메일", shipped: "발송 메일" };
+const TYPE_KO = { order: "주문서", receipt: "영수증", shipped: "발송 알림", notFound: "입금 미확인" };
+const BUTTON_KO = { order: "주문서 메일", receipt: "영수증 메일", shipped: "발송 메일", notFound: "입금 확인 요청 메일" };
 const STATE_KO = { failed: "자동 메일 실패", limit: "보내지 못함(한도)" };
 const ERR = {
   already_sent: "이미 보낸 메일이에요",
@@ -50,6 +50,24 @@ function SendButton({ order, type, again, sending, onStart, onSent }) {
     </div>
     {err && <div role="alert" style={alertText}>⚠ {err}</div>}
   </div>;
+}
+
+// The box in the "payment not found" question. It writes the choice into opt.sendMail; the server checks the
+// switch and the limits again.
+export function NotFoundMailOption({ order, opt }) {
+  const [on, setOn] = useState(true);
+  const [off, setOff] = useState(false); // automatic mails are switched off
+  useEffect(() => {
+    let live = true;
+    adminApi("mailSettings").then(s => { if (live && !s.enabled) setOff(true); }, () => {});
+    return () => { live = false; };
+  }, []);
+  if (!order.email) return <div style={{ fontSize: 13, color: C.tLight }}>이메일이 없는 주문이라 메일은 안 가요.</div>;
+  if (off) return <div style={{ fontSize: 13, color: C.tLight }}>자동 메일이 꺼져 있어 이메일은 안 가요.</div>;
+  return <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 44, cursor: "pointer", fontWeight: 600, fontSize: 14 }}>
+    <input type="checkbox" checked={on} onChange={e => { setOn(e.target.checked); opt.sendMail = e.target.checked; }} style={{ width: 22, height: 22, flex: "none", accentColor: C.primary }} />
+    손님에게 이메일도 보내요
+  </label>;
 }
 
 // On the order card in the list.
@@ -92,7 +110,7 @@ function Preview({ onClose }) {
   const [lang, setLang] = useState("ko");
   const [method, setMethod] = useState("delivery");
   const [res, setRes] = useState(null); // { subject, text } | { error }
-  const hasPickup = type !== "shipped";
+  const hasPickup = type === "order" || type === "receipt";
   useEffect(() => {
     let live = true;
     setRes(null);
@@ -152,7 +170,7 @@ export default function AutoMailCard({ orders, now }) {
     <div style={{ fontWeight: 600, fontSize: 14, display: "flex", gap: 10, alignItems: "center" }}><span>📨</span>손님 자동 메일
       <span style={{ marginLeft: "auto" }}>{settings && <Pill bg={on ? "#E8F0EB" : "#EEF0F3"} fg={on ? "#1E7D46" : "#6B7587"}>{on ? "켜짐" : "꺼짐"}</Pill>}</span>
     </div>
-    <div style={{ fontSize: 12, color: C.tLight, margin: "6px 0 10px", lineHeight: 1.6 }}>주문하면 주문서, 결제를 확인하면 영수증, 택배를 발송 처리하면(송장 번호가 있을 때) 발송 알림이 자동으로 가요. 송장 번호를 나중에 넣은 주문은 주문 상세에서 보내 주세요.</div>
+    <div style={{ fontSize: 12, color: C.tLight, margin: "6px 0 10px", lineHeight: 1.6 }}>주문하면 주문서, 결제를 확인하면 영수증, 택배를 발송 처리하면(송장 번호가 있을 때) 발송 알림, ‘입금을 못 찾았어요’를 누르면 입금 확인 요청이 자동으로 가요. 송장 번호를 나중에 넣은 주문은 주문 상세에서 보내 주세요.</div>
     {settings && !settings.ready && <div role="alert" style={{ ...alertText, marginBottom: 8 }}>⚠ 이메일 발송 설정(키)이 서버에 없어서 지금은 메일이 나가지 않아요.</div>}
     <div style={{ display: "flex", gap: 8 }}>
       <button role="switch" aria-checked={on} aria-label="자동 메일" onClick={toggle} disabled={busy || !settings} style={{ ...(on ? GHOST44 : BTN44), flex: 1, opacity: busy || !settings ? 0.6 : 1 }}>{!settings ? "불러오는 중…" : busy ? "바꾸는 중…" : on ? "자동 메일 끄기" : "자동 메일 켜기"}</button>

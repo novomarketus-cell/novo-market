@@ -348,7 +348,7 @@ test("switched off: nothing is sent or recorded, but the owner can still send by
 });
 
 test("preview: the words for each type and language, nothing is sent", async () => {
-  for (const type of ["order", "receipt", "shipped"]) for (const lang of ["ko", "en"]) {
+  for (const type of ["order", "receipt", "shipped", "notFound"]) for (const lang of ["ko", "en"]) {
     const r = await admin({ action: "mailPreview", type, lang });
     assert.equal(r.status, 200);
     assert.ok(r.body.subject.includes("NM-0000") && r.body.text.length > 40);
@@ -374,7 +374,7 @@ test("a customer never sees autoMail in any answer", async () => {
   const bodies = [o.res.body, (await customer({ action: "get", token: o.res.body.token })).body,
     (await customer({ action: "paid", token: o.res.body.token, paymentMethod: "venmo" })).body];
   assert.ok((await orderDoc(o.id)).autoMail.order);
-  assert.ok(!/autoMail/.test(JSON.stringify(bodies)));
+  assert.ok(!/autoMail|notFoundAt/.test(JSON.stringify(bodies)));
 });
 
 test("closed shop: a customer is stopped at the lock and gets no mail; the admin's test order gets the order mail", async () => {
@@ -394,4 +394,103 @@ test("closed shop: a customer is stopped at the lock and gets no mail; the admin
   assert.deepEqual(sent[0].to, [form.email.toLowerCase()]);
   const o = await orderByToken(r.body.token);
   assert.equal((await recordOf(o.id, "order")).state, "sent");
+});
+
+const claimed = over => paidOrder({ status: "payment_submitted", paymentStatus: "submitted", paymentMethod: "zelle", ...over });
+const notFound = (id, payload) => act(id, "notFound", payload);
+
+test("notFound mails the customer once; two taps and a retry send no second one; the next notFound mails again", async () => {
+  answer = async () => { await new Promise(r => setTimeout(r, 50)); return { ok: true, status: 200 }; };
+  const id = await claimed();
+  const stock = await stockOf("puff");
+  const both = await Promise.all([notFound(id), notFound(id)]);
+  assert.deepEqual(both.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await notFound(id)).status, 409);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].to, ["buyer@example.test"]);
+  assert.match(sent[0].subject, /Checking your payment/);
+  assert.ok(sent[0].text.includes("$29.00"));
+  const first = await orderDoc(id);
+  assert.equal(first.status, "pending_payment");
+  assert.equal(first.autoMail.notFound.state, "sent");
+  assert.equal(first.autoMail.notFound.for, first.notFoundAt);
+  assert.equal(await stockOf("puff"), stock);
+  assert.deepEqual(await admin({ action: "resendMail", orderId: id, type: "notFound" }), { status: 409, body: { error: "already_sent" } });
+  assert.equal(sent.length, 1);
+
+  assert.equal((await customer({ action: "paid", token: first.token, paymentMethod: "venmo" })).status, 200);
+  assert.equal((await notFound(id)).status, 200);
+  assert.equal(sent.length, 2);
+  assert.ok((await orderDoc(id)).notFoundAt > first.notFoundAt);
+});
+
+test("notFound with the mail box unticked sends nothing; the owner can still send it by hand", async () => {
+  const id = await claimed();
+  assert.equal((await notFound(id, { sendMail: false })).status, 200);
+  assert.equal(sent.length, 0);
+  assert.equal((await orderDoc(id)).autoMail, undefined);
+  assert.equal((await admin({ action: "resendMail", orderId: id, type: "notFound" })).status, 200);
+  assert.equal(sent.length, 1);
+});
+
+test("a revert after 'paid' leaves no not-found mail to send", async () => {
+  const id = await claimed();
+  await notFound(id);
+  const { token } = await orderDoc(id);
+  await customer({ action: "paid", token, paymentMethod: "venmo" });
+  await act(id, "revert");
+  assert.deepEqual(await admin({ action: "resendMail", orderId: id, type: "notFound" }), { status: 409, body: { error: "bad_transition" } });
+  assert.equal(sent.length, 1);
+});
+
+test("a failing not-found mail never blocks the order change; it can be sent again", async () => {
+  answer = "throw";
+  const id = await claimed();
+  assert.deepEqual(await notFound(id), { status: 200, body: {} });
+  assert.equal((await orderDoc(id)).status, "pending_payment");
+  assert.equal((await recordOf(id, "notFound")).state, "failed");
+  answer = { ok: true, status: 200 };
+  assert.equal((await admin({ action: "resendMail", orderId: id, type: "notFound" })).status, 200);
+  assert.equal(sent.length, 1);
+});
+
+test("not-found mails: switched off, the day's total, and three a day to one address", async () => {
+  await admin({ action: "setMailSettings", enabled: false });
+  const off = await claimed();
+  await notFound(off);
+  assert.equal(sent.length, 0);
+  await admin({ action: "setMailSettings", enabled: true });
+
+  const states = [];
+  for (let i = 0; i < 4; i++) {
+    const id = await claimed({ email: "often@example.test" });
+    await notFound(id);
+    states.push((await recordOf(id, "notFound")).state);
+  }
+  assert.deepEqual(states, ["sent", "sent", "sent", "limit"]);
+
+  const now = Date.now();
+  let room = 0;
+  while (await hitRate(db(), "mail:all:day", LIMITS.mailPerDay, DAY, now)) room += 1;
+  assert.equal(room, LIMITS.mailPerDay - 3, "the three that went out are in the total");
+  const full = await claimed();
+  await notFound(full);
+  assert.equal((await recordOf(full, "notFound")).state, "limit");
+  assert.equal(sent.length, 3);
+});
+
+test("the customer's 'emailed' flag is true only when the order mail really went out", async () => {
+  const get = async token => (await customer({ action: "get", token })).body.view.emailed;
+  const ok = await place();
+  assert.equal(ok.res.body.view.emailed, true);
+  assert.equal(await get(ok.res.body.token), true);
+  const again = await customer({ action: "create", ...ok.form });
+  assert.equal(again.body.view.emailed, true, "a retry keeps it");
+  answer = { ok: false, status: 500 };
+  const bad = await place();
+  assert.equal(bad.res.body.view.emailed, false);
+  assert.equal(await get(bad.res.body.token), false);
+  answer = { ok: true, status: 200 };
+  await admin({ action: "setMailSettings", enabled: false });
+  assert.equal((await place()).res.body.view.emailed, false);
 });

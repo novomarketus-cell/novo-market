@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
 import { C, INP, BTN44, GHOST44 } from "./theme";
 import { Pill, LatePill, useWide } from "./ui";
-import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, hasAnyNotice, TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt } from "./adminLogic";
+import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, hasAnyNotice, TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt, paymentText } from "./adminLogic";
 import { toMs, ageText, errKo } from "../adminOrders";
-import { AutoMailPill, AutoMailRows } from "./AutoMail";
+import { AutoMailPill, AutoMailRows, NotFoundMailOption } from "./AutoMail";
 
 const card = { background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14 };
 const lbl = { fontSize: 11, fontWeight: 700, color: C.tLight, marginBottom: 6, letterSpacing: ".03em" };
@@ -43,6 +43,12 @@ function NoteBox({ o, a }) {
   </div>;
 }
 
+// "Payment not found": asked first, with the box for mailing the customer (on by default).
+const askNotFound = (o, a) => {
+  const opt = { sendMail: true };
+  a.ask({ title: "입금을 못 찾았나요?", body: `${o.orderNum}: 결제 대기로 돌리고 입금 기한을 24시간 새로 시작합니다.`, big: <NotFoundMailOption order={o} opt={opt} />, ok: "네, 못 찾았어요", color: "#B7791F", onOk: () => a.act(o, "notFound", `${o.orderNum} → 입금 못 찾음 (결제 대기)`, { sendMail: opt.sendMail }) });
+};
+
 // a = actions from the dashboard: act, ask, copyLink, reissue, trackingChange, trkMark, openMsg, renderEvents
 function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) {
   const nx = nextStep(o);
@@ -59,7 +65,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
     </div>}
     {nx && nx.k === "pay" && <div style={{ display: "grid", gap: 8 }}>
       <button onClick={() => a.approve(o)} style={{ ...BTN44, width: "100%", background: "#B26A00" }}>✓ 결제 승인</button>
-      <button onClick={() => a.ask({ title: "입금을 못 찾았나요?", body: `${o.orderNum}: 결제 대기로 돌리고 입금 기한을 24시간 새로 시작합니다.`, ok: "네, 못 찾았어요", color: "#B7791F", onOk: () => a.act(o, "notFound", `${o.orderNum} → 입금 못 찾음 (결제 대기)`) })} style={{ ...GHOST44, width: "100%" }}>❓ 입금을 못 찾았어요</button>
+      <button onClick={() => askNotFound(o, a)} style={{ ...GHOST44, width: "100%" }}>❓ 입금을 못 찾았어요</button>
     </div>}
     {nx && !["ship", "pay"].includes(nx.k) && <button onClick={() => a.next(o, nx)} style={{ ...BTN44, width: "100%", background: nx.k === "prep" ? "#1F6FB2" : "#2C3E50" }}>{nx.label}</button>}
     {cooking && !isShip(o) && o.status === "confirmed" && <button onClick={() => a.act(o, "deliver", `${o.orderNum} → ${o.deliveryMethod === "irvine" ? "배달" : "픽업"} 완료`)} style={{ ...GHOST44, width: "100%" }}>{o.deliveryMethod === "irvine" ? "🏠 바로 배달 완료" : "📍 바로 픽업 완료"}</button>}
@@ -83,7 +89,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
       {o.igHandle && <KV icon="📷">@{o.igHandle}</KV>}
       <KV icon={isShip(o) ? "📍" : methodIcon(o)}>{addressLine(o) || <span style={{ color: C.tLight }}>{o.deliveryMethod === "irvine" ? "얼바인 배달 (주소 없음)" : "주소 없음"}</span>}{o.customer && o.customer.gateCode ? ` · Gate: ${o.customer.gateCode}` : ""}</KV>
       {o.trackingNum && <KV icon="🚚"><a href={trackUrl(o.trackingNum)} target="_blank" rel="noopener noreferrer" style={{ color: "#7A4BB0", fontWeight: 600 }}>{o.trackingNum} →</a></KV>}
-      {(o.senderName || o.paymentMethod) && <KV icon="💳">{o.senderName && <>보낸 사람 <b>{o.senderName}</b></>}{o.paymentMethod && ` · ${o.paymentMethod}`}{paidAt ? ` · I Paid ${ageText(paidAt, now)} 전` : ""}</KV>}
+      {paymentText(o) && <KV icon="💳">{paymentText(o)}{paidAt ? ` · I Paid ${ageText(paidAt, now)} 전` : ""}</KV>}
     </div>
     <div>
       <div style={lbl}>상품</div>

@@ -49,8 +49,10 @@ export const createOrderHandler = ({ getDb, getAuth = defaultGetAuth, mail = def
       const { action: _a, ...raw } = body;
       const r = await createOrder(db, raw, { now, ip });
       // The order is saved; the order mail cannot change the answer (autoSend never throws).
-      if (r.ok) await autoSend(db, mail, { orderId: r.orderId, type: "order" }, now, mailTiming);
-      return r.ok ? { status: 200, body: { token: r.token, view: r.view } } : reply(r);
+      if (!r.ok) return reply(r);
+      const mailed = await autoSend(db, mail, { orderId: r.orderId, type: "order" }, now, mailTiming);
+      // A retry sends nothing new: what the saved order already says stays.
+      return { status: 200, body: { token: r.token, view: { ...r.view, emailed: r.view.emailed || mailed } } };
     }
     case "get": {
       const view = await getView(db, body.token, now);

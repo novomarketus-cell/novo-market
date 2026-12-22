@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { laDay, salesSummary, isPayLate, isShipLate, inTab, matchOrder, nextStep, addressLine, packTotals, lowItems, parseTrackingPaste, noticeText, methodOf, iPaidAtMs, fmtOrderAt, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, canDeleteProduct, productsWithOrders } from "../src/admin/adminLogic.js";
+import { laDay, salesSummary, isPayLate, isShipLate, inTab, matchOrder, nextStep, addressLine, packTotals, lowItems, parseTrackingPaste, noticeText, methodOf, iPaidAtMs, fmtOrderAt, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, canDeleteProduct, productsWithOrders, paymentText } from "../src/admin/adminLogic.js";
 
 const H = 3600000;
 const NOW = Date.UTC(2026, 11, 21, 20, 0, 0); // Dec 21 12:00 in Los Angeles
@@ -179,4 +179,13 @@ test("a product with any order history cannot be deleted", () => {
   assert.equal(canDeleteProduct({ id: "p1" }, orders), false);
   assert.equal(canDeleteProduct({ id: "7" }, orders), false);
   assert.equal(canDeleteProduct({ id: "p2" }, orders), true);
+});
+
+test("the payment line reads well with or without a sender name", () => {
+  assert.equal(paymentText({ paymentMethod: "zelle" }), "Zelle · 보낸 사람 이름 없음");
+  assert.equal(paymentText({ paymentMethod: "venmo", senderName: "" }), "Venmo · 보낸 사람 이름 없음");
+  assert.equal(paymentText({ paymentMethod: "cash" }), "Cash · 보낸 사람 이름 없음");
+  assert.equal(paymentText({ paymentMethod: "zelle", senderName: "JANE KIM" }), "Zelle · 보낸 사람 JANE KIM");
+  assert.equal(paymentText({ senderName: "JANE KIM" }), "보낸 사람 JANE KIM");
+  assert.equal(paymentText({}), "");
 });

@@ -1,6 +1,6 @@
-// The automatic customer mails (order, receipt, shipped): claim, send, record.
+// The automatic customer mails (order, receipt, shipped, payment not found): claim, send, record.
 // Every call happens after the order change is committed, outside its transaction. The record on the order,
-// autoMail.<type> = { state: "sending" | "sent" | "failed" | "limit", at, reason? }, is claimed as "sending"
+// autoMail.<type> = { state: "sending" | "sent" | "failed" | "limit", at, reason?, for? }, is claimed as "sending"
 // before the mail goes out so that two requests send one mail. It never holds the text or an address, and writing
 // it touches nothing else (updatedAt, status, stock and money stay). The browser cannot read settings/mail
 // (firestore.rules closes it); the admin page goes through /api/admin.
@@ -42,6 +42,8 @@ const rateKeys = (type, email, manual) => [
   ...(type === "order" && !manual
     ? [["mail:order:day", LIMITS.orderMailPerDay], [`mail:order:to:${email.toLowerCase()}`, LIMITS.orderMailPerTo]]
     : []),
+  // The same cap per address for the not-found mail, on its own counter so that order mails do not use it up.
+  ...(type === "notFound" && !manual ? [[`mail:notFound:to:${email.toLowerCase()}`, LIMITS.orderMailPerTo]] : []),
 ];
 
 // Decides in one transaction whether this mail goes out now, and marks it "sending" if so.
@@ -57,7 +59,9 @@ const claim = (db, ref, mail, { type, manual, outOfTime }, now) => db.runTransac
   if (state === "sending") return fail("in_progress");
   // Anyone can repeat a "create" request: the order mail is tried automatically only once.
   if (!manual && type === "order" && order.autoMail?.order) return fail("already_tried");
-  const write = record => tx.update(ref, { [`autoMail.${type}`]: record });
+  // Which not-found this record is for: one mail each, and the next time it goes out again.
+  const mark = type === "notFound" ? { for: order.notFoundAt } : {};
+  const write = record => tx.update(ref, { [`autoMail.${type}`]: { ...record, ...mark } });
   const refuse = (code, record) => { write(record); return fail(code); };
   if (outOfTime) return refuse("out_of_time", { state: "failed", at: now, reason: "time" });
   if (!mail.ready()) return manual ? fail("email_not_configured") : refuse("email_not_configured", { state: "failed", at: now, reason: "not_configured" });
@@ -65,7 +69,7 @@ const claim = (db, ref, mail, { type, manual, outOfTime }, now) => db.runTransac
   if (!rates.allowed) return refuse("rate_limited", { state: "limit", at: now });
   rates.commit();
   write({ state: "sending", at: now });
-  return { ok: true, order };
+  return { ok: true, order, mark };
 });
 
 // The mailer has its own time limit; this one holds even if the request ignores it.
@@ -94,7 +98,7 @@ const send = async (db, mail, { orderId, type, manual = false, outOfTime = false
   const record = sent.ok ? { state: "sent", at: now } : { state: "failed", at: now, reason: reasonOf(sent) };
   // If this write fails the record stays "sending", which reads as "not sent" after two minutes.
   let recorded = true;
-  try { await ref.update({ [`autoMail.${type}`]: record }); } catch (e) { recorded = false; logError(e); }
+  try { await ref.update({ [`autoMail.${type}`]: { ...record, ...claimed.mark } }); } catch (e) { recorded = false; logError(e); }
   return sent.ok ? { ok: true, ...(recorded ? {} : { recorded: false }) } : fail(sent.code, sent.detail);
 };
 
@@ -104,11 +108,12 @@ export const resendMail = async (db, mail, { orderId, type } = {}, now) => {
   return send(db, mail, { orderId, type, manual: true }, now);
 };
 
-// One automatic mail. Never throws: the order change it follows has already happened.
+// One automatic mail; true if it went out. Never throws: the order change it follows has already happened.
 export const autoSend = async (db, mail, { orderId, type }, now, { timeoutMs = AUTO_TIMEOUT_MS } = {}) => {
   try {
-    if (await enabled(db)) await send(db, mail, { orderId, type, timeoutMs }, now);
+    if (await enabled(db)) return (await send(db, mail, { orderId, type, timeoutMs }, now)).ok;
   } catch (e) { logError(e); }
+  return false;
 };
 
 // Several, one after another (Resend limits requests per second). Past the time budget nothing more is sent;

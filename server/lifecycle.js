@@ -285,10 +285,11 @@ export const planAdmin = (order, action, payload, products, now) => {
       return done(order, "admin", "confirm", { ...stamp, status: "confirmed", stockDeducted: true, legacyReview: null }, s, { stockTaken: true });
     }
     case "notFound":
-      return done(order, "admin", "notFound", { ...stamp, status: "pending_payment", payDeadline: now + PAY_WINDOW_MS });
+      // notFoundAt tells the not-found mail apart from one time to the next (../src/autoMailRules.js).
+      return done(order, "admin", "notFound", { ...stamp, status: "pending_payment", payDeadline: now + PAY_WINDOW_MS, notFoundAt: now });
     case "revert":
       return done(order, "admin", "revert", order.status === "payment_submitted"
-        ? { ...stamp, status: "pending_payment", payDeadline: now + PAY_WINDOW_MS }
+        ? { ...stamp, status: "pending_payment", payDeadline: now + PAY_WINDOW_MS, ...(order.notFoundAt != null ? { notFoundAt: null } : {}) }
         : { ...stamp, status: "confirmed" });
     case "prepare":
       return done(order, "admin", "prepare", { ...stamp, status: "preparing" });
@@ -335,7 +336,8 @@ export const planAdmin = (order, action, payload, products, now) => {
 // ---------- customer view ----------
 
 // The only order data a customer response may carry: no street address, ZIP, gate code, full phone, email,
-// Instagram ID, sender name, token, or the derived payment/fulfillment fields.
+// Instagram ID, sender name, token, or the derived payment/fulfillment fields. Of the mail records it says one thing:
+// emailed, whether the order mail really went out.
 export const publicView = (order, now) => {
   const expired = isExpired(order, now);
   const canPay = order.status === "pending_payment" && held(order) === "yes";
@@ -368,5 +370,6 @@ export const publicView = (order, now) => {
     canPay,
     canEdit: showPayInfo,
     canCancel: order.status === "pending_payment" && held(order) !== "unknown",
+    emailed: order.autoMail?.order?.state === "sent",
   };
 };

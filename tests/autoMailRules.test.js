@@ -6,7 +6,7 @@ import { AUTO_TYPES, SENDING_FRESH_MS, autoMailFits, autoMailState, autoMailRows
 const NOW = 1_800_000_000_000;
 const order = over => ({ status: "pending_payment", deliveryMethod: "delivery", trackingNum: "", email: "a@example.test", ...over });
 
-test("the three types", () => assert.deepEqual(AUTO_TYPES, ["order", "receipt", "shipped"]));
+test("the four types", () => assert.deepEqual(AUTO_TYPES, ["order", "receipt", "shipped", "notFound"]));
 
 test("an order mail fits only an unpaid order, a receipt only a paid one", () => {
   const statuses = ["pending_payment", "payment_submitted", "confirmed", "preparing", "shipped", "delivered", "cancelled"];
@@ -62,4 +62,19 @@ test("tracking links are built like the shop's other screens", () => {
   assert.equal(trackUrl(" 1z999AA10123456784 "), "https://www.ups.com/track?tracknum=1z999AA10123456784");
   assert.equal(trackUrl("94001118992231975678"), "https://tools.usps.com/go/TrackConfirmAction?tLabels=94001118992231975678");
   assert.equal(trackUrl("123456789012"), "https://www.fedex.com/fedextrack/?trknbr=123456789012");
+});
+
+test("a not-found mail fits only an unpaid order the owner marked as not found", () => {
+  assert.equal(autoMailFits(order({ notFoundAt: NOW }), "notFound"), true);
+  assert.equal(autoMailFits(order(), "notFound"), false);
+  assert.equal(autoMailFits(order({ notFoundAt: null }), "notFound"), false);
+  assert.equal(autoMailFits(order({ status: "payment_submitted", notFoundAt: NOW }), "notFound"), false);
+});
+
+test("a not-found record counts only for the time it was written for", () => {
+  const rec = { notFound: { state: "sent", at: NOW, for: 100 } };
+  assert.equal(autoMailState(order({ notFoundAt: 100, autoMail: rec }), "notFound", NOW), "sent");
+  assert.equal(autoMailState(order({ notFoundAt: 200, autoMail: rec }), "notFound", NOW), null);
+  assert.deepEqual(autoMailRows(order({ notFoundAt: 200, autoMail: rec }), NOW).map(r => [r.type, r.state, r.canSend]),
+    [["order", null, true], ["notFound", null, true]]);
 });

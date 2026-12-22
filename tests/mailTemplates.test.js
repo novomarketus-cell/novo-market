@@ -20,7 +20,7 @@ const order = over => ({
   ...over,
 });
 const all = [];
-for (const type of ["order", "receipt", "shipped"])
+for (const type of ["order", "receipt", "shipped", "notFound"])
   for (const lang of ["ko", "en"])
     for (const deliveryMethod of ["delivery", "buena_park", "irvine"])
       all.push({ type, lang, deliveryMethod, ...autoMailContent(type, order({ lang, deliveryMethod })) });
@@ -98,7 +98,7 @@ test("any other language value is Korean; a missing token or deadline drops the 
 });
 
 test("preview sample: a made-up order for each type and language", () => {
-  for (const type of ["order", "receipt", "shipped"]) for (const lang of ["ko", "en"]) {
+  for (const type of ["order", "receipt", "shipped", "notFound"]) for (const lang of ["ko", "en"]) {
     const m = autoMailContent(type, sampleOrder({ type, lang, now: Date.parse("2026-12-22T20:00:00Z") }));
     assert.ok(m.subject.includes("NM-0000"));
     assert.ok(m.text.includes("https://www.novomarket.us/o/"));
@@ -110,4 +110,14 @@ test("preview sample: a made-up order for each type and language", () => {
 test("item names are kept on one line", () => {
   const t = pick("order", "ko", "delivery", { items: [{ name: "A\nB\r\nhttp://x", qty: 1, price: 1 }] }).text;
   assert.ok(t.includes("A B http://x × 1"), t);
+});
+
+test("not-found mail: amount, what to check, the new deadline, the link, and reply if already sent", () => {
+  const ko = pick("notFound", "ko").text;
+  for (const s of ["아직 찾지 못했어요", "NM-4821", "$44.55", "Venmo @novo_market", "Zelle 949-330-9090", "메모", "12월 23일", "PT", "https://www.novomarket.us/o/tok_ABC123", "답장", "다시 보내지"])
+    assert.ok(ko.includes(s), `ko not-found mail lacks ${s}\n${ko}`);
+  const en = pick("notFound", "en").text;
+  for (const s of ["haven't found", "NM-4821", "$44.55", "Venmo @novo_market", "Zelle 949-330-9090", "memo", "Dec 23", "reply to this email", "don't send it again"])
+    assert.ok(en.includes(s), `en not-found mail lacks ${s}\n${en}`);
+  assert.ok(!/cancel|취소/i.test(ko + en), "no threat of cancellation");
 });

@@ -432,7 +432,7 @@ test("legacyReviewOf follows only the stockDeducted field", () => {
 
 const VIEW_KEYS = ["orderNum", "code", "status", "expired", "lang", "items", "subtotal", "discount", "shipping", "shipRate", "total", "promo",
   "deliveryMethod", "city", "state", "phoneLast4", "firstName", "payDeadline", "createdAt", "trackingNum", "paymentMethod",
-  "showPayInfo", "canPay", "canEdit", "canCancel"];
+  "showPayInfo", "canPay", "canEdit", "canCancel", "emailed"];
 
 test("publicView exposes exactly the listed keys and none of address, zip, gateCode, full phone, email, token", () => {
   const o = create({ deliveryMethod: "irvine", zip: "", expectedTotal: 40 }).order;
@@ -680,7 +680,7 @@ const OWNER_FIELDS = { adminNote: "NOTE-SECRET-door-code", notices: [{ kind: "pa
 const PUBLIC_KEYS = [
   "orderNum", "code", "status", "expired", "lang", "items", "subtotal", "discount", "shipping", "shipRate", "total", "promo",
   "deliveryMethod", "city", "state", "phoneLast4", "firstName", "payDeadline", "createdAt", "trackingNum", "paymentMethod",
-  "showPayInfo", "canPay", "canEdit", "canCancel",
+  "showPayInfo", "canPay", "canEdit", "canCancel", "emailed",
 ].sort();
 
 test("customer order view never carries adminNote/notices/archived/archivedAt", () => {
@@ -709,4 +709,21 @@ test("customer actions keep the owner fields out of their results too", () => {
     assert.ok(!/notices|archived|adminNote|NOTE-SECRET/.test(JSON.stringify(v)), action);
     for (const k of Object.keys(OWNER_FIELDS)) assert.ok(!(k in r.patch), `${action} patch must not write ${k}`);
   }
+});
+
+test("publicView says only whether the order mail went out, never the record", () => {
+  assert.equal(publicView(order(), now).emailed, false);
+  for (const state of ["sending", "failed", "limit"]) assert.equal(publicView(order({ autoMail: { order: { state, at: now } } }), now).emailed, false, state);
+  assert.equal(publicView(order({ autoMail: { receipt: { state: "sent", at: now } } }), now).emailed, false);
+  const v = publicView(order({ autoMail: { order: { state: "sent", at: now } }, notFoundAt: now, adminNote: "memo", notices: [], archived: true }), now);
+  assert.equal(v.emailed, true);
+  for (const key of ["autoMail", "notFoundAt", "adminNote", "notices", "archived"]) assert.equal(key in v, false, key);
+});
+
+test("notFound marks its own time; going back a step clears the mark", () => {
+  const nf = planAdmin(order({ status: "payment_submitted" }), "notFound", {}, products(), now);
+  assert.equal(nf.patch.notFoundAt, now);
+  const back = planAdmin(order({ status: "payment_submitted", notFoundAt: now - 5 }), "revert", {}, products(), now);
+  assert.equal(back.patch.notFoundAt, null);
+  assert.equal("notFoundAt" in planAdmin(order({ status: "payment_submitted" }), "revert", {}, products(), now).patch, false);
 });
