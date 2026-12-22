@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { laDay, salesSummary, isPayLate, isShipLate, inTab, matchOrder, nextStep, addressLine, packTotals, lowItems, parseTrackingPaste, noticeText, methodOf, iPaidAtMs } from "../src/admin/adminLogic.js";
+import { laDay, salesSummary, isPayLate, isShipLate, inTab, matchOrder, nextStep, addressLine, packTotals, lowItems, parseTrackingPaste, noticeText, methodOf, iPaidAtMs, fmtOrderAt } from "../src/admin/adminLogic.js";
 
 const H = 3600000;
 const NOW = Date.UTC(2026, 11, 21, 20, 0, 0); // Dec 21 12:00 in Los Angeles
@@ -109,4 +109,14 @@ test("notice texts name the order, never promise a date or a period", () => {
 test("I Paid time is the last change while the order waits for the owner", () => {
   assert.equal(iPaidAtMs(ord({ status: "payment_submitted", updatedAt: 123 })), 123);
   assert.equal(iPaidAtMs(ord({ status: "confirmed", updatedAt: 123 })), null);
+});
+
+test("fmtOrderAt: LA time, year only when not this year, empty without createdAt", () => {
+  assert.equal(fmtOrderAt(Date.UTC(2026, 11, 21, 22, 22), NOW), "12/21(월) 오후 2:22");
+  assert.equal(fmtOrderAt(Date.UTC(2025, 11, 21, 22, 22), NOW), "2025/12/21(일) 오후 2:22");
+  assert.equal(fmtOrderAt(Date.UTC(2026, 11, 22, 3, 0), NOW), "12/21(월) 오후 7:00"); // UTC 03:00 is the evening before in LA
+  assert.equal(fmtOrderAt(Date.UTC(2026, 11, 21, 8, 5), NOW), "12/21(월) 오전 12:05"); // 00:05 in LA
+  assert.equal(fmtOrderAt(Date.UTC(2026, 11, 21, 20, 0), NOW), "12/21(월) 오후 12:00");
+  assert.equal(fmtOrderAt(undefined, NOW), "");
+  assert.equal(fmtOrderAt(null, NOW), "");
 });

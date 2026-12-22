@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { C, INP, BTN44, GHOST44 } from "./theme";
 import { Pill, LatePill } from "./ui";
-import { TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf } from "./adminLogic";
+import { TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt } from "./adminLogic";
 import { toMs, ageText } from "../adminOrders";
 
 const card = { background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14 };
@@ -42,6 +42,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
     </div>}
     <div>
       <div style={lbl}>연락처 · 배송</div>
+      {fmtOrderAt(o.createdAt, now) && <KV icon="🕒">주문 {fmtOrderAt(o.createdAt, now)}</KV>}
       <KV icon="📞">{o.phone || "-"}</KV>
       <KV icon="✉️">{o.email || <span style={{ color: C.tLight }}>이메일 없음</span>}</KV>
       {o.igHandle && <KV icon="📷">@{o.igHandle}</KV>}
@@ -92,6 +93,7 @@ function OrderCard({ o, now, a, open, onToggle, selMode, picked, onPick }) {
           <span>{o.orderNum}</span><span>{methodIcon(o)}</span><Pill status={o.status} />{late && <LatePill>입금 기한 지남</LatePill>}{sLate && <LatePill>발송 지연</LatePill>}
           {o.paymentStatus === "refund_needed" && <LatePill>환불 필요</LatePill>}
         </div>
+        {fmtOrderAt(o.createdAt, now) && <div style={{ marginTop: 2, fontSize: 12, color: C.tLight }}>{fmtOrderAt(o.createdAt, now)}</div>}
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-end" }}>
         <div style={{ fontWeight: 800, fontSize: 16 }}>{money(o.total)}</div>
@@ -154,7 +156,7 @@ export function PackView({ orders, now, packed, setPacked, onBack, onBulk }) {
     <div style={{ ...card, padding: "4px 14px" }}>
       {os.map(o => { const on = !!packed[o._docId]; return <button key={o._docId} onClick={() => setPacked(p => ({ ...p, [o._docId]: !p[o._docId] }))} aria-pressed={on} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", minHeight: 60, background: "none", border: "none", borderBottom: `1px solid ${C.border}`, textAlign: "left", padding: "8px 0", cursor: "pointer", fontFamily: "inherit", opacity: on ? 0.55 : 1 }}>
         <span aria-hidden="true" style={{ width: 26, height: 26, borderRadius: 8, border: `2px solid ${on ? C.primary : "#C5CBD6"}`, background: on ? C.primary : "#FFF", color: "#FFF", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, flex: "none" }}>{on ? "✓" : ""}</span>
-        <span style={{ flex: 1, minWidth: 0, fontSize: 14 }}><b>{(o.customer && o.customer.name) || ""}</b> <span style={{ color: C.tLight, fontSize: 12 }}>{o.orderNum}{isShipLate(o, now) ? " · ⏰ 지연" : ""}</span><br /><span style={{ color: C.tLight, fontSize: 13 }}>{(o.items || []).map(itemLabel).map((s, i) => `${s} ×${o.items[i].qty}`).join(", ")}</span></span>
+        <span style={{ flex: 1, minWidth: 0, fontSize: 14 }}><b>{(o.customer && o.customer.name) || ""}</b> <span style={{ color: C.tLight, fontSize: 12 }}>{o.orderNum}{isShipLate(o, now) ? " · ⏰ 지연" : ""}{fmtOrderAt(o.createdAt, now) ? ` · ${fmtOrderAt(o.createdAt, now)}` : ""}</span><br /><span style={{ color: C.tLight, fontSize: 13 }}>{(o.items || []).map(itemLabel).map((s, i) => `${s} ×${o.items[i].qty}`).join(", ")}</span></span>
       </button>; })}
       {!os.length && <div style={{ color: C.tLight, padding: 16, textAlign: "center" }}>포장할 주문이 없어요.</div>}
     </div>
@@ -205,7 +207,7 @@ export function BulkShipView({ orders, ids, onBack, run, ask }) {
     </div>
     <div style={{ fontSize: 12, fontWeight: 700, color: C.tLight, margin: "18px 2px 8px" }}>발송할 주문 {os.length}건</div>
     {os.map(o => <div key={o._docId} style={{ ...card, padding: 14, marginBottom: 8 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><b>{(o.customer && o.customer.name) || ""}</b><span style={{ color: C.tLight, fontSize: 12 }}>{o.orderNum}</span></div>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><b>{(o.customer && o.customer.name) || ""}</b><span style={{ color: C.tLight, fontSize: 12 }}>{o.orderNum}{fmtOrderAt(o.createdAt) ? ` · ${fmtOrderAt(o.createdAt)}` : ""}</span></div>
       <div style={{ fontSize: 12, color: C.tLight, margin: "3px 0 8px" }}>{(o.items || []).map(it => `${itemLabel(it)} ×${it.qty}`).join(", ")}</div>
       <input value={trk[o._docId] || ""} onChange={e => setTrk(t => ({ ...t, [o._docId]: e.target.value }))} placeholder="송장번호" aria-label={`${o.orderNum} 송장번호`} style={{ ...INP, minHeight: 48, fontSize: 16 }} />
     </div>)}

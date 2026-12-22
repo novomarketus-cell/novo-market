@@ -12,6 +12,18 @@ const dayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric",
 // "2026-12-21": the calendar day in Los Angeles (not UTC).
 export const laDay = ms => dayFmt.format(new Date(ms));
 
+const stampFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, year: "numeric", month: "numeric", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit", hourCycle: "h23" });
+const KO_DOW = { Sun: "일", Mon: "월", Tue: "화", Wed: "수", Thu: "목", Fri: "금", Sat: "토" };
+// "12/21(월) 오후 2:22" in Los Angeles time; the year ("2025/12/21(일) ...") only when it is not the current year. "" when the time is unknown.
+export function fmtOrderAt(createdAt, now) {
+  const ms = toMs(createdAt);
+  if (!ms) return "";
+  const p = Object.fromEntries(stampFmt.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  const h = Number(p.hour) % 24, h12 = h % 12 || 12;
+  const yr = laDay(now ?? Date.now()).slice(0, 4) === p.year ? "" : `${p.year}/`;
+  return `${yr}${p.month}/${p.day}(${KO_DOW[p.weekday] || ""}) ${h < 12 ? "오전" : "오후"} ${h12}:${p.minute}`;
+}
+
 // Sales for the small cards on the today screen. Same rule as before (not cancelled, not unpaid), but by the shop's own calendar day.
 // week = today and the six days before it.
 export function salesSummary(orders, now) {
