@@ -8,6 +8,7 @@
 import { computeTotals, promoSnapshot } from "../src/totals.js";
 import { getShipCost } from "../src/shipping.js";
 import { planStock } from "./stock.js";
+import { autoMailState } from "../src/autoMailRules.js";
 
 export const PAY_WINDOW_MS = 86400000;
 export const MAX_OPEN_UNPAID = 2;
@@ -327,7 +328,7 @@ export const planAdmin = (order, action, payload, products, now) => {
       return done(order, "admin", "markNotHeld", { ...stamp, stockDeducted: false, legacyReview: legacyReviewOf({ ...order, stockDeducted: false }) });
     case "reissueLink": {
       if (typeof p.token !== "string" || p.token.length < 32) return bad("token");
-      return done(order, "admin", "reissueLink", { ...stamp, token: p.token });
+      return done(order, "admin", "reissueLink", { ...stamp, token: p.token, linkReissuedAt: now });
     }
   }
   return fail("bad_action");
@@ -337,7 +338,7 @@ export const planAdmin = (order, action, payload, products, now) => {
 
 // The only order data a customer response may carry: no street address, ZIP, gate code, full phone, email,
 // Instagram ID, sender name, token, or the derived payment/fulfillment fields. Of the mail records it says one thing:
-// emailed, whether the order mail really went out.
+// emailed, whether the order mail with the current link really went out.
 export const publicView = (order, now) => {
   const expired = isExpired(order, now);
   const canPay = order.status === "pending_payment" && held(order) === "yes";
@@ -370,6 +371,6 @@ export const publicView = (order, now) => {
     canPay,
     canEdit: showPayInfo,
     canCancel: order.status === "pending_payment" && held(order) !== "unknown",
-    emailed: order.autoMail?.order?.state === "sent",
+    emailed: autoMailState(order, "order", now) === "sent",
   };
 };

@@ -494,3 +494,16 @@ test("the customer's 'emailed' flag is true only when the order mail really went
   await admin({ action: "setMailSettings", enabled: false });
   assert.equal((await place()).res.body.view.emailed, false);
 });
+
+test("after a new link 'emailed' is false until the order mail is sent again", async () => {
+  const o = await place();
+  const r = await act(o.id, "reissueLink");
+  assert.equal(r.status, 200);
+  const get = async () => (await customer({ action: "get", token: r.body.token })).body.view;
+  assert.equal((await get()).emailed, false);
+  assert.ok(!("linkReissuedAt" in (await get())));
+  assert.equal((await admin({ action: "resendMail", orderId: o.id, type: "order" })).status, 200, "the new link can be mailed");
+  assert.ok(sent.at(-1).text.includes(`/o/${r.body.token}`));
+  assert.equal((await get()).emailed, true);
+  assert.equal((await admin({ action: "resendMail", orderId: o.id, type: "order" })).status, 409);
+});

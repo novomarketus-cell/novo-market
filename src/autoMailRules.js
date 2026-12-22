@@ -33,6 +33,8 @@ export const autoMailFits = (order, type) => {
 export const autoMailState = (order, type, now) => {
   const r = order && order.autoMail && order.autoMail[type];
   if (!r || (type === "notFound" && r.for !== order.notFoundAt)) return null;
+  // An order mail that went out before the link was reissued holds the old link: not sent for this one.
+  if (type === "order" && r.state === "sent" && r.at < order.linkReissuedAt) return null;
   if (r.state === "sending") return now - r.at < SENDING_FRESH_MS ? "sending" : "failed";
   return r.state === "sent" || r.state === "limit" ? r.state : "failed";
 };

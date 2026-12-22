@@ -727,3 +727,15 @@ test("notFound marks its own time; going back a step clears the mark", () => {
   assert.equal(back.patch.notFoundAt, null);
   assert.equal("notFoundAt" in planAdmin(order({ status: "payment_submitted" }), "revert", {}, products(), now).patch, false);
 });
+
+test("a reissued link: the order mail counts as sent only if it went out after the new link was made", () => {
+  const sentAt = at => ({ order: { state: "sent", at } });
+  const view = over => publicView(order(over), now);
+  assert.equal(view({ autoMail: sentAt(now - 1), linkReissuedAt: now }).emailed, false, "the mail holds the old link");
+  assert.equal(view({ autoMail: sentAt(now), linkReissuedAt: now }).emailed, true, "same instant: the new link came first");
+  assert.equal(view({ autoMail: sentAt(now + 1), linkReissuedAt: now }).emailed, true);
+  assert.equal(view({ autoMail: sentAt(now - 1) }).emailed, true);
+  assert.equal("linkReissuedAt" in view({ linkReissuedAt: now }), false);
+  const r = planAdmin(order(), "reissueLink", { token: "n".repeat(43) }, products(), now);
+  assert.equal(r.patch.linkReissuedAt, now);
+});

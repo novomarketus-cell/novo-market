@@ -78,3 +78,10 @@ test("a not-found record counts only for the time it was written for", () => {
   assert.deepEqual(autoMailRows(order({ notFoundAt: 200, autoMail: rec }), NOW).map(r => [r.type, r.state, r.canSend]),
     [["order", null, true], ["notFound", null, true]]);
 });
+
+test("an order mail sent before the link was reissued can be sent again", () => {
+  const sent = at => order({ linkReissuedAt: 100, autoMail: { order: { state: "sent", at } } });
+  assert.equal(autoMailState(sent(99), "order", NOW), null);
+  assert.equal(autoMailState(sent(100), "order", NOW), "sent");
+  assert.equal(autoMailState(sent(101), "order", NOW), "sent");
+});
