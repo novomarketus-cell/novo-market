@@ -6,7 +6,7 @@ import { AUTO_TYPES, SENDING_FRESH_MS, autoMailFits, autoMailState, autoMailRows
 const NOW = 1_800_000_000_000;
 const order = over => ({ status: "pending_payment", deliveryMethod: "delivery", trackingNum: "", email: "a@example.test", ...over });
 
-test("the four types", () => assert.deepEqual(AUTO_TYPES, ["order", "receipt", "shipped", "notFound"]));
+test("the types", () => assert.deepEqual(AUTO_TYPES, ["order", "receipt", "shipped", "notFound", "methodChanged"]));
 
 test("an order mail fits only an unpaid order, a receipt only a paid one", () => {
   const statuses = ["pending_payment", "payment_submitted", "confirmed", "preparing", "shipped", "delivered", "cancelled"];

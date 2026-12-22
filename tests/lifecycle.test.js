@@ -432,7 +432,7 @@ test("legacyReviewOf follows only the stockDeducted field", () => {
 
 const VIEW_KEYS = ["orderNum", "code", "status", "expired", "lang", "items", "subtotal", "discount", "shipping", "shipRate", "total", "promo",
   "deliveryMethod", "city", "state", "phoneLast4", "firstName", "payDeadline", "createdAt", "trackingNum", "paymentMethod",
-  "showPayInfo", "canPay", "canEdit", "canCancel", "emailed"];
+  "showPayInfo", "canPay", "canEdit", "canCancel", "emailed", "fulfillMethod"];
 
 test("publicView exposes exactly the listed keys and none of address, zip, gateCode, full phone, email, token", () => {
   const o = create({ deliveryMethod: "irvine", zip: "", expectedTotal: 40 }).order;
@@ -680,7 +680,7 @@ const OWNER_FIELDS = { adminNote: "NOTE-SECRET-door-code", notices: [{ kind: "pa
 const PUBLIC_KEYS = [
   "orderNum", "code", "status", "expired", "lang", "items", "subtotal", "discount", "shipping", "shipRate", "total", "promo",
   "deliveryMethod", "city", "state", "phoneLast4", "firstName", "payDeadline", "createdAt", "trackingNum", "paymentMethod",
-  "showPayInfo", "canPay", "canEdit", "canCancel", "emailed",
+  "showPayInfo", "canPay", "canEdit", "canCancel", "emailed", "fulfillMethod",
 ].sort();
 
 test("customer order view never carries adminNote/notices/archived/archivedAt", () => {

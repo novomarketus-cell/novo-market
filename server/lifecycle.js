@@ -9,11 +9,11 @@ import { computeTotals, promoSnapshot } from "../src/totals.js";
 import { getShipCost } from "../src/shipping.js";
 import { planStock } from "./stock.js";
 import { autoMailState } from "../src/autoMailRules.js";
+import { METHODS, CHANGEABLE, fulfillMethodOf, missingFor } from "../src/fulfill.js";
 
 export const PAY_WINDOW_MS = 86400000;
 export const MAX_OPEN_UNPAID = 2;
 
-const METHODS = ["delivery", "irvine", "buena_park"];
 const ACTIVE = ["pending_payment", "payment_submitted", "confirmed", "preparing"];
 const str = v => (typeof v === "string" ? v.trim() : "");
 const bad = field => ({ ok: false, code: "bad_input", detail: { field } });
@@ -261,6 +261,7 @@ const FROM = {
   prepare: ["confirmed"],
   ship: ["confirmed", "preparing"],
   deliver: ["confirmed", "preparing", "shipped"],
+  setMethod: CHANGEABLE,
   setTracking: ["pending_payment", "payment_submitted", "confirmed", "preparing", "shipped", "delivered"],
   cancel: ACTIVE,
   revive: ["cancelled"],
@@ -298,6 +299,23 @@ export const planAdmin = (order, action, payload, products, now) => {
       return done(order, "admin", "ship", { ...stamp, status: "shipped", ...(tracking ? { trackingNum: tracking } : {}) }, null, { hasTracking: !!(tracking || order.trackingNum) });
     case "deliver":
       return done(order, "admin", "deliver", { ...stamp, status: "delivered" });
+    case "setMethod": {
+      const to = p.method;
+      if (!METHODS.includes(to)) return bad("method");
+      const from = fulfillMethodOf(order);
+      if (to === from) return fail("same_method");
+      const missing = missingFor(order, to);
+      if (missing.length) return fail("no_address", { missing });
+      // Not through done(): money, status and stock stay, and so does updatedAt, which the admin screens read as
+      // "when I Paid was pressed / the payment was confirmed". methodChangedAt tells one change mail from the next.
+      return {
+        ok: true,
+        patch: { fulfillMethod: to, methodChangedAt: now },
+        writes: {},
+        events: [eventOf(now, "admin", "setMethod", order.status, order.status, { from, to })],
+        stockLog: [],
+      };
+    }
     case "setTracking":
       return done(order, "admin", "setTracking", { ...stamp, trackingNum: tracking }, null, { hasTracking: !!tracking });
     case "cancel": {
@@ -358,14 +376,16 @@ export const publicView = (order, now) => {
     shipRate: (order.deliveryMethod ?? "delivery") === "delivery" ? getShipCost(c.zip) : 0,
     total: order.total ?? null,
     promo: order.promo ? promoSnapshot(order.promo) : null,
-    deliveryMethod: order.deliveryMethod ?? null,
+    deliveryMethod: order.deliveryMethod ?? null, // what was ordered: item edits price with it
+    fulfillMethod: fulfillMethodOf(order), // how it is handed over: what the page tells the customer
     city: c.city || "",
     state: c.state || "",
     phoneLast4: digits.slice(-4),
     firstName: String(c.name || "").trim().split(/\s+/)[0] || "",
     payDeadline: toMs(order.payDeadline),
     createdAt: toMs(order.createdAt),
-    trackingNum: order.trackingNum || "",
+    // A number typed before the owner switched the order to a hand-over tracks nothing.
+    trackingNum: order.fulfillMethod && fulfillMethodOf(order) !== "delivery" ? "" : order.trackingNum || "",
     paymentMethod: order.paymentMethod ?? null,
     showPayInfo,
     canPay,

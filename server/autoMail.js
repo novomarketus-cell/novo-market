@@ -1,4 +1,4 @@
-// The automatic customer mails (order, receipt, shipped, payment not found): claim, send, record.
+// The automatic customer mails (order, receipt, shipped, payment not found, method changed): claim, send, record.
 // Every call happens after the order change is committed, outside its transaction. The record on the order,
 // autoMail.<type> = { state: "sending" | "sent" | "failed" | "limit", at, reason?, for? }, is claimed as "sending"
 // before the mail goes out so that two requests send one mail. It never holds the text or an address, and writing
@@ -8,7 +8,8 @@ import { autoMailContent, sampleOrder } from "./mailTemplates.js";
 import { validEmail } from "./notices.js";
 import { safeId } from "./store.js";
 import { ratesInTx, LIMITS, ALL_MAIL_KEY } from "./rateLimit.js";
-import { AUTO_TYPES, autoMailFits, autoMailState } from "../src/autoMailRules.js";
+import { AUTO_TYPES, MARKS, autoMailFits, autoMailState } from "../src/autoMailRules.js";
+import { METHODS } from "../src/fulfill.js";
 
 export const AUTO_TIMEOUT_MS = 4000;  // one automatic mail
 export const BATCH_BUDGET_MS = 6000;  // all shipping mails of one tracking upload
@@ -33,7 +34,7 @@ export const setMailSettings = async (db, on, now) => {
 export const previewMail = ({ type, lang, method = "delivery", now }) => {
   if (!AUTO_TYPES.includes(type)) return fail("bad_input", { field: "type" });
   if (!["ko", "en"].includes(lang)) return fail("bad_input", { field: "lang" });
-  if (!["delivery", "buena_park"].includes(method)) return fail("bad_input", { field: "method" });
+  if (!(type === "methodChanged" ? METHODS : ["delivery", "buena_park"]).includes(method)) return fail("bad_input", { field: "method" });
   return { ok: true, ...autoMailContent(type, sampleOrder({ type, lang, method, now })) };
 };
 
@@ -42,8 +43,8 @@ const rateKeys = (type, email, manual) => [
   ...(type === "order" && !manual
     ? [["mail:order:day", LIMITS.orderMailPerDay], [`mail:order:to:${email.toLowerCase()}`, LIMITS.orderMailPerTo]]
     : []),
-  // The same cap per address for the not-found mail, on its own counter so that order mails do not use it up.
-  ...(type === "notFound" && !manual ? [[`mail:notFound:to:${email.toLowerCase()}`, LIMITS.orderMailPerTo]] : []),
+  // The same cap per address for the repeatable mails, each on its own counter so that order mails do not use it up.
+  ...(MARKS[type] && !manual ? [[`mail:${type}:to:${email.toLowerCase()}`, LIMITS.orderMailPerTo]] : []),
 ];
 
 // Decides in one transaction whether this mail goes out now, and marks it "sending" if so.
@@ -59,8 +60,8 @@ const claim = (db, ref, mail, { type, manual, outOfTime }, now) => db.runTransac
   if (state === "sending") return fail("in_progress");
   // Anyone can repeat a "create" request: the order mail is tried automatically only once.
   if (!manual && type === "order" && order.autoMail?.order) return fail("already_tried");
-  // Which not-found this record is for: one mail each, and the next time it goes out again.
-  const mark = type === "notFound" ? { for: order.notFoundAt } : {};
+  // Which not-found (or method change) this record is for: one mail each, and the next time it goes out again.
+  const mark = MARKS[type] ? { for: order[MARKS[type]] } : {};
   const write = record => tx.update(ref, { [`autoMail.${type}`]: { ...record, ...mark } });
   const refuse = (code, record) => { write(record); return fail(code); };
   if (outOfTime) return refuse("out_of_time", { state: "failed", at: now, reason: "time" });

@@ -1,8 +1,9 @@
-// The plain-text words of the automatic customer mails (order, receipt, shipped, payment not found), Korean or English.
+// The plain-text words of the automatic customer mails (order, receipt, shipped, payment not found, method changed), Korean or English.
 // The order mail can be caused by anyone, to any address: nothing a customer typed freely goes into any of them
 // (no name, address, sender name, Instagram ID, coupon code). Item names come from the product documents
 // (computeTotals), the order number and link from the server. Pure: no Firebase, no network.
 import { trackUrl } from "../src/autoMailRules.js";
+import { originalMethod, fulfillMethodOf } from "../src/fulfill.js";
 
 const SITE = "https://www.novomarket.us"; // never the request's Host header
 // Same values as the order page (src/order-view.jsx) and the customer page's bpAddr / bpHours.
@@ -13,7 +14,6 @@ const PICKUP_HOURS = { ko: "월–금 9AM–5PM, 토 8AM–4PM", en: "Mon–Fri 
 
 const oneLine = s => String(s ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 120);
 const money = n => `$${(Number(n) || 0).toFixed(2)}`;
-const methodOf = o => o.deliveryMethod || "delivery";
 
 const partsFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "numeric", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit", hourCycle: "h23" });
 const KO_DOW = { Sun: "일", Mon: "월", Tue: "화", Wed: "수", Thu: "목", Fri: "금", Sat: "토" };
@@ -33,9 +33,13 @@ const itemLines = o => (Array.isArray(o.items) ? o.items : [])
 const amountLines = (o, en) => [
   `${en ? "Subtotal" : "상품 금액"}: ${money(o.subtotal)}`,
   Number(o.discount) > 0 ? `${en ? "Discount" : "할인"}: -${money(o.discount)}` : null,
-  methodOf(o) === "delivery" ? `${en ? "Shipping" : "배송비"}: ${Number(o.shipping) > 0 ? money(o.shipping) : en ? "Free" : "무료"}` : null,
+  originalMethod(o) === "delivery" ? `${en ? "Shipping" : "배송비"}: ${Number(o.shipping) > 0 ? money(o.shipping) : en ? "Free" : "무료"}` : null,
   `${en ? "Total" : "합계"}: ${money(o.total)}`,
 ];
+
+const pickupLines = en => [`${en ? "Pickup" : "픽업 장소"}: ${PICKUP_ADDRESS}`, `${en ? "Hours" : "영업시간"}: ${PICKUP_HOURS[en ? "en" : "ko"]}`];
+// Said only to the customer whose order it is: the drop-off is not advertised anywhere.
+const dropOffLine = en => (en ? "We will bring it to you ourselves." : "저희가 직접 가져다드려요.");
 
 const linkLine = (o, en) => (o.token ? `${en ? "View your order" : "주문 보기"}: ${SITE}/o/${o.token}` : null);
 const signOff = en => [en ? "Questions? Just reply to this email." : "궁금한 점은 이 메일에 답장해 주세요.", "NOVO MARKET"];
@@ -61,7 +65,7 @@ const BUILD = {
     ],
   }),
   receipt: (o, en, id) => {
-    const method = methodOf(o);
+    const method = fulfillMethodOf(o);
     const waiting = o.status !== "shipped" && o.status !== "delivered";
     return {
       subject: en ? `[NOVO MARKET] Payment received for order ${id}` : `[NOVO MARKET] 주문 ${id} 입금 확인`,
@@ -72,8 +76,10 @@ const BUILD = {
         method === "delivery" && waiting
           ? [en ? "We ship by Ground 1 to 2 days after payment is confirmed, and we will send you the tracking number." : "입금 확인 후 1~2일 안에 Ground 로 발송하고 송장번호를 안내해 드려요."]
           : method === "buena_park"
-            ? [`${en ? "Pickup" : "픽업 장소"}: ${PICKUP_ADDRESS}`, `${en ? "Hours" : "영업시간"}: ${PICKUP_HOURS[en ? "en" : "ko"]}`]
-            : [],
+            ? pickupLines(en)
+            : method === "irvine" && waiting
+              ? [dropOffLine(en)]
+              : [],
         [linkLine(o, en)],
       ],
     };
@@ -85,6 +91,22 @@ const BUILD = {
       blocks: [
         [en ? "Your order has shipped." : "주문하신 상품을 발송했어요.", `${en ? "Order number" : "주문번호"}: ${id}`],
         [`${en ? "Tracking number" : "송장번호"}: ${num}`, `${en ? "Track it" : "배송 조회"}: ${trackUrl(num)}`],
+        [linkLine(o, en)],
+      ],
+    };
+  },
+  // The owner changed how the order is handed over. No date or arrival time, and no amounts.
+  methodChanged: (o, en, id) => {
+    const method = fulfillMethodOf(o);
+    return {
+      subject: en ? `[NOVO MARKET] How you will get order ${id} has changed` : `[NOVO MARKET] 주문 ${id} 받는 방법이 바뀌었어요`,
+      blocks: [
+        [en ? "We changed how you will get your order." : "주문하신 상품을 받는 방법이 바뀌었어요.", `${en ? "Order number" : "주문번호"}: ${id}`],
+        method === "buena_park"
+          ? [en ? "Please pick it up in Buena Park." : "부에나파크에서 픽업해 주세요.", ...pickupLines(en)]
+          : method === "irvine"
+            ? [dropOffLine(en)]
+            : [en ? "We will send it by parcel, and give you the tracking number once it ships." : "택배로 보내 드려요. 발송하면 송장번호를 안내해 드려요."],
         [linkLine(o, en)],
       ],
     };
@@ -131,9 +153,11 @@ export const autoMailContent = (type, order) => {
 export const sampleOrder = ({ type, lang, method = "delivery", now }) => {
   const en = lang === "en";
   const shipping = method === "delivery" ? 9 : 0;
+  // A method change is shown on an order that was first placed another way.
+  const ordered = type !== "methodChanged" ? method : method === "delivery" ? "irvine" : "delivery";
   return {
-    orderNum: "NM-0000", token: "sample-preview", lang: en ? "en" : "ko", deliveryMethod: method,
-    status: type === "order" || type === "notFound" ? "pending_payment" : type === "receipt" ? "confirmed" : "shipped",
+    orderNum: "NM-0000", token: "sample-preview", lang: en ? "en" : "ko", deliveryMethod: ordered, fulfillMethod: method,
+    status: type === "order" || type === "notFound" ? "pending_payment" : type === "shipped" ? "shipped" : "confirmed",
     items: [
       { name: en ? "Baby Noodles" : "아이국수", price: 8.5, qty: 2 },
       { name: en ? "Carrot Sweet Potato" : "당근구마", price: 10, qty: 1 },

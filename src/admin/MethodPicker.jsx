@@ -1,0 +1,54 @@
+// "How this order is handed over" in an order's detail: parcel, the shop's own drop-off, or pickup. Money never
+// changes (../fulfill.js); the server checks the status and the address again.
+import React from "react";
+import { C, GHOST44 } from "./theme";
+import { MailOption } from "./AutoMail";
+import { METHODS, originalMethod, fulfillMethodOf, methodChanged, canChangeMethod, missingFor } from "../fulfill";
+
+export const METHOD_KO = { delivery: "택배", irvine: "직접 배달", buena_park: "픽업" };
+const TO_KO = { delivery: "택배로", irvine: "직접 배달로", buena_park: "픽업으로" };
+const ICON = { delivery: "📦", irvine: "🏠", buena_park: "🏪" };
+const MISSING_KO = { address: "주소", city: "도시", state: "주(State)", zip: "ZIP" };
+const MONEY_NOTE = "주문 금액은 그대로예요.";
+
+export function MethodPicker({ o, a }) {
+  const current = fulfillMethodOf(o);
+  const can = canChangeMethod(o) && !o.archived;
+  const changed = methodChanged(o);
+  if (!can && !changed) return null;
+
+  const ask = to => {
+    const opt = { sendMail: true };
+    a.ask({
+      title: `${TO_KO[to]} 바꿀까요?`,
+      body: MONEY_NOTE,
+      big: <>
+        <div style={{ marginBottom: 6 }}>{o.orderNum} · {METHOD_KO[current]} → <b>{METHOD_KO[to]}</b></div>
+        <MailOption order={o} opt={opt} label="손님에게 이메일로 알리기" />
+      </>,
+      ok: "네, 바꾸기",
+      color: C.primary,
+      onOk: () => a.act(o, "setMethod", `${o.orderNum} → 받는 방법: ${METHOD_KO[to]}`, { method: to, sendMail: opt.sendMail }),
+    });
+  };
+  const blocked = can ? METHODS.filter(m => m !== current && missingFor(o, m).length) : [];
+
+  return <div>
+    <div style={{ fontSize: 11, fontWeight: 700, color: C.tLight, marginBottom: 6, letterSpacing: ".03em" }}>받는 방법</div>
+    {can && <div role="group" aria-label="받는 방법" style={{ display: "flex", gap: 6 }}>
+      {METHODS.map(m => {
+        const on = m === current;
+        const off = blocked.includes(m);
+        return <button key={m} type="button" aria-pressed={on} disabled={off} onClick={on ? undefined : () => ask(m)}
+          style={{ ...GHOST44, flex: 1, padding: "0 6px", whiteSpace: "nowrap", ...(on ? { background: C.primary, border: `1px solid ${C.primary}`, color: "#FFF" } : {}), ...(off ? { opacity: 0.4, cursor: "default" } : {}) }}>{ICON[m]} {METHOD_KO[m]}</button>;
+      })}
+    </div>}
+    {blocked.map(m => <div key={m} style={{ fontSize: 12, color: C.tLight, marginTop: 4, lineHeight: 1.5 }}>
+      {TO_KO[m]} 바꿀 수 없어요: 이 주문에 {missingFor(o, m).map(k => MISSING_KO[k]).join("·")} 정보가 없어요.
+    </div>)}
+    {changed && <div style={{ background: "#FFF8E8", borderRadius: 10, padding: "8px 12px", fontSize: 13, lineHeight: 1.6, marginTop: can ? 8 : 0 }}>
+      {can ? "" : <><b>실제: {ICON[current]} {METHOD_KO[current]}</b><br /></>}
+      손님이 주문한 방법: {ICON[originalMethod(o)]} {METHOD_KO[originalMethod(o)]}<br />{MONEY_NOTE}
+    </div>}
+  </div>;
+}

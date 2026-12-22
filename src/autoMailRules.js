@@ -1,9 +1,13 @@
 // The automatic customer mails: which one fits an order and how its record reads.
 // Pure and shared: the server decides with it what may be sent, the admin screens what to show.
 // order.autoMail.<type> = { state: "sending" | "sent" | "failed" | "limit", at, reason?, for? } — never a text or an address.
-// "notFound" can happen several times on one order: order.notFoundAt marks the latest time the owner did not find
-// the payment, and the record's "for" says which time it was written for.
-export const AUTO_TYPES = ["order", "receipt", "shipped", "notFound"];
+// "notFound" and "methodChanged" (the owner changed how the order is handed over) can happen several times on one
+// order: order.notFoundAt / methodChangedAt marks the latest time, and the record's "for" says which time it was written for.
+import { CHANGEABLE, fulfillMethodOf } from "./fulfill.js";
+
+export const AUTO_TYPES = ["order", "receipt", "shipped", "notFound", "methodChanged"];
+// Mails about something that can happen again: the order field with the latest time it did.
+export const MARKS = { notFound: "notFoundAt", methodChanged: "methodChangedAt" };
 // A "sending" record older than this belongs to a server run that died: it counts as not sent.
 export const SENDING_FRESH_MS = 120000;
 
@@ -12,6 +16,7 @@ const STATUSES = {
   receipt: ["confirmed", "preparing", "shipped", "delivered"],
   shipped: ["shipped", "delivered"],
   notFound: ["pending_payment"],
+  methodChanged: CHANGEABLE,
 };
 
 export const trackUrl = num => {
@@ -23,16 +28,16 @@ export const trackUrl = num => {
 
 export const autoMailFits = (order, type) => {
   if (!order || !AUTO_TYPES.includes(type) || !STATUSES[type].includes(order.status)) return false;
-  if (type === "notFound") return order.notFoundAt != null;
+  if (MARKS[type]) return order[MARKS[type]] != null;
   if (type !== "shipped") return true;
   // Pickup and local drop-off have no parcel. Old orders without the field were parcels.
-  return (order.deliveryMethod || "delivery") === "delivery" && String(order.trackingNum ?? "").trim() !== "";
+  return fulfillMethodOf(order) === "delivery" && String(order.trackingNum ?? "").trim() !== "";
 };
 
 // null (never tried) | "sent" | "sending" | "failed" | "limit"
 export const autoMailState = (order, type, now) => {
   const r = order && order.autoMail && order.autoMail[type];
-  if (!r || (type === "notFound" && r.for !== order.notFoundAt)) return null;
+  if (!r || (MARKS[type] && r.for !== order[MARKS[type]])) return null;
   // An order mail that went out before the link was reissued holds the old link: not sent for this one.
   if (type === "order" && r.state === "sent" && r.at < order.linkReissuedAt) return null;
   if (r.state === "sending") return now - r.at < SENDING_FRESH_MS ? "sending" : "failed";

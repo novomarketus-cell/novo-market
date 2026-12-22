@@ -1,6 +1,7 @@
 // Pure helpers for the admin screens (today, orders, packing, stock, bulk shipping, customer messages).
 // No React, no Firebase: everything takes plain order / product objects. America/Los_Angeles is the shop's clock.
 import { toMs } from "../adminOrders.js";
+import { fulfillMethodOf } from "../fulfill.js";
 
 const TZ = "America/Los_Angeles";
 const HOUR = 3600000;
@@ -46,7 +47,7 @@ export function salesSummary(orders, now) {
 }
 
 // "ship" = parcel (delivery); everything else is handed over in person (Buena Park pickup, Irvine drop-off).
-export const methodOf = o => (!o || !o.deliveryMethod || o.deliveryMethod === "delivery" ? "ship" : "pickup");
+export const methodOf = o => (fulfillMethodOf(o) === "delivery" ? "ship" : "pickup");
 export const isShip = o => methodOf(o) === "ship";
 export const isCookingStatus = o => !!o && (o.status === "confirmed" || o.status === "preparing");
 
@@ -111,7 +112,7 @@ export function nextStep(o) {
   switch (o.status) {
     case "payment_submitted": return { k: "pay", label: "결제 승인" };
     case "confirmed": return { k: "prep", label: "준비 시작" };
-    case "preparing": return isShip(o) ? { k: "ship", label: "발송 처리" } : { k: "pickdone", label: o.deliveryMethod === "irvine" ? "배달 완료" : "픽업 완료" };
+    case "preparing": return isShip(o) ? { k: "ship", label: "발송 처리" } : { k: "pickdone", label: fulfillMethodOf(o) === "irvine" ? "배달 완료" : "픽업 완료" };
     case "shipped": return { k: "deliver", label: "배송 완료" };
     default: return null;
   }
@@ -119,7 +120,7 @@ export function nextStep(o) {
 
 export const addressLine = o => {
   const c = (o && o.customer) || {};
-  if (o && o.deliveryMethod === "buena_park") return "부에나파크 픽업";
+  if (fulfillMethodOf(o) === "buena_park") return "부에나파크 픽업";
   const cityLine = [c.city, [c.state, c.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   return [c.address, c.addr2, cityLine].filter(Boolean).join(", ");
 };
@@ -189,7 +190,12 @@ export function noticeText(o, kind, reason, lang) {
     ? `Hi ${nm}, this is NOVO MARKET. We have not received payment for order ${id} (${t}) yet. Please send it by Venmo or Zelle, then tap "I Paid" on your order page. If you already paid, reply with the sender name and we will check. Thank you!`
     : `안녕하세요, NOVO MARKET입니다. ${nm}님, 주문 ${id}(${t})의 입금이 아직 확인되지 않았어요. Venmo 또는 Zelle로 보내신 뒤 주문 페이지에서 "I Paid"를 눌러 주세요. 이미 보내셨다면 보낸 분 성함을 알려 주시면 확인할게요. 감사합니다.`;
   const head = en ? `Hi ${nm}, this is NOVO MARKET. Your payment for order ${id} is confirmed. ` : `안녕하세요, NOVO MARKET입니다. ${nm}님, 주문 ${id}은 결제가 확인되었어요. `;
-  const tail = en ? " We ship by Ground and will send you the tracking number once it ships. Thank you for your patience." : " 발송하면 Ground로 보내고 송장번호를 안내드릴게요. 기다려 주셔서 감사합니다.";
+  const how = {
+    delivery: en ? "We ship by Ground and will send you the tracking number once it ships." : "발송하면 Ground로 보내고 송장번호를 안내드릴게요.",
+    irvine: en ? "We will bring it to you ourselves." : "저희가 직접 가져다드릴게요.",
+    buena_park: en ? "You can pick it up in Buena Park." : "부에나파크에서 픽업하실 수 있게 준비할게요.",
+  }[fulfillMethodOf(o)];
+  const tail = en ? ` ${how} Thank you for your patience.` : ` ${how} 기다려 주셔서 감사합니다.`;
   if (reason === "stock") return head + (en ? "We are waiting for some items to be restocked, so shipping is delayed." : "일부 상품의 재고 입고를 기다리고 있어 발송이 늦어지고 있어요.") + tail;
   if (reason === "off") return head + (en ? "We were closed for a break, so shipping is delayed." : "휴무로 발송이 늦어지고 있어요.") + tail;
   if (reason === "other") return head + (en ? "(write the reason here)" : "(여기에 사유를 적어 주세요)") + tail;

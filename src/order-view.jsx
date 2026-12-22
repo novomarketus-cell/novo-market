@@ -15,6 +15,9 @@ export default function OrderView({ view, t, lang, ui, link, saved, paying, payE
   const cancelled = view.status === "cancelled";
   const lapsed = view.status === "pending_payment" && view.expired && !cancelled; // payment window over: no payment details
   const pay = view.showPayInfo;
+  // How it is handed over now; "changed" when the shop switched it from what was ordered.
+  const handOver = view.fulfillMethod || view.deliveryMethod;
+  const changed = !!handOver && handOver !== (view.deliveryMethod || "delivery");
   const placed = !pay && !cancelled && !lapsed; // payment sent or later: show the status and the order link
   const when = ms => new Date(ms).toLocaleString(lang === "ko" ? "ko-KR" : "en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const row = (a, b, color, strong, key) => <div key={key} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: strong ? 15 : 13.5, fontWeight: strong ? 700 : 400, padding: "3px 0", color: color || C.txt }}><span>{a}</span><span style={{ fontWeight: 600, whiteSpace: "nowrap" }}>{b}</span></div>;
@@ -66,8 +69,9 @@ export default function OrderView({ view, t, lang, ui, link, saved, paying, payE
             {view.payDeadline ? <div style={{ fontWeight: 600 }}>{t.ovDeadline(when(view.payDeadline))}</div> : null}
             <div style={{ marginTop: view.payDeadline ? 4 : 0 }}>{t.ovPackNote}</div>
           </div>
-          {view.deliveryMethod === "delivery" && <div style={CALM}>{t.shipWhen}<br />{t.shipTrack}</div>}
-          {view.deliveryMethod === "buena_park" && <div style={CALM}>{t.bpAddr}<br />{t.bpHours}</div>}
+          {handOver === "delivery" && <div style={CALM}>{t.shipWhen}<br />{t.shipTrack}</div>}
+          {handOver === "buena_park" && <div style={CALM}>{t.bpAddr}<br />{t.bpHours}</div>}
+          {handOver === "irvine" && <div style={CALM}>{t.dropOff}</div>}
           <h2 style={{ ...H2, margin: "28px 2px 10px" }}>{t.step1}</h2>
           <div role="group" aria-label={t.step1} style={{ display: "flex", gap: 6, background: C.fill, borderRadius: 999, padding: 4 }}>
             {[["venmo", "Venmo"], ["zelle", "Zelle"]].map(([k, label]) => (
@@ -95,6 +99,16 @@ export default function OrderView({ view, t, lang, ui, link, saved, paying, payE
             style={{ ...BTN, width: "100%", marginTop: 26, ...(canSend ? {} : BTN_OFF) }}>{paying ? t.paying : t.paidBtn}</button>
           {!method && <div style={{ fontSize: 12.5, color: C.mid, textAlign: "center", marginTop: 8 }}>{t.pickMethod}</div>}
         </>
+      )}
+
+      {/* After payment the page says how it is handed over only when the shop changed it from what was ordered */}
+      {changed && !pay && ["confirmed", "preparing"].includes(view.status) && (
+        <div style={{ ...CALM, marginTop: 14 }}>
+          <strong style={{ color: C.ink }}>{t.ovChanged}</strong><br />
+          {handOver === "delivery" && <>{t.byParcel}<br />{t.shipTrack}</>}
+          {handOver === "buena_park" && <>{t.bpAddr}<br />{t.bpHours}</>}
+          {handOver === "irvine" && t.dropOff}
+        </div>
       )}
 
       {placed && (

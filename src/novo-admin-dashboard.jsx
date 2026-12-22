@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { fulfillMethodOf } from "./fulfill";
+import { METHOD_KO } from "./admin/MethodPicker";
 import {
   subscribeProducts, subscribeOrders, subscribePromos, subscribeCategories,
   addProduct, updateProduct, deleteProduct, reorderProducts,
@@ -299,7 +301,7 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
   );
 }
 
-const EVENT_KO = { create: "주문 접수", paid: "손님이 송금했다고 알림", edit: "손님이 주문 수정", cancel: "취소", confirm: "결제 확인", notFound: "입금 못 찾음", revert: "되돌리기", prepare: "준비 시작", ship: "발송", deliver: "배송 완료", setTracking: "송장 번호 저장", revive: "주문 되살리기", hold: "재고 잡기", markHeld: "재고 이미 빠져 있음으로 표시", markNotHeld: "재고 안 빠짐으로 표시", reissueLink: "링크 새로 만듦", migrate: "예전 주문 정리", notice: "손님 안내 보냄" };
+const EVENT_KO = { create: "주문 접수", paid: "손님이 송금했다고 알림", edit: "손님이 주문 수정", cancel: "취소", confirm: "결제 확인", notFound: "입금 못 찾음", revert: "되돌리기", prepare: "준비 시작", ship: "발송", deliver: "배송 완료", setTracking: "송장 번호 저장", revive: "주문 되살리기", hold: "재고 잡기", markHeld: "재고 이미 빠져 있음으로 표시", markNotHeld: "재고 안 빠짐으로 표시", reissueLink: "링크 새로 만듦", migrate: "예전 주문 정리", notice: "손님 안내 보냄", setMethod: "받는 방법 바꿈" };
 const ACTOR_KO = { customer: "손님", admin: "사장님", system: "시스템" };
 // 주문 기록: orders/{id}/events, read only. Opened only when the owner unfolds it.
 function OrderEvents({ orderId }) {
@@ -309,7 +311,7 @@ function OrderEvents({ orderId }) {
   if (err) return <div style={{fontSize:12,color:C.danger,padding:"6px 0"}}>주문 기록을 불러오지 못했어요 (읽기 권한이나 연결을 확인해 주세요)</div>;
   if (rows === null) return <div style={{fontSize:12,color:C.tLight,padding:"6px 0"}}>불러오는 중…</div>;
   if (!rows.length) return <div style={{fontSize:12,color:C.tLight,padding:"6px 0"}}>기록이 없어요 (예전 주문은 기록이 없을 수 있어요)</div>;
-  return <div style={{display:"flex",flexDirection:"column",gap:3}}>{rows.map(ev=>{const ms=toMs(ev.at);return <div key={ev.id} style={{fontSize:12,display:"flex",gap:8,flexWrap:"wrap"}}><span style={{color:C.tLight,minWidth:120}}>{ms?new Date(ms).toLocaleString("ko-KR"):""}</span><span style={{fontWeight:600}}>{ACTOR_KO[ev.actor]||ev.actor}</span><span>{EVENT_KO[ev.type]||ev.type}{ev.from&&ev.to&&ev.from!==ev.to?` (${STATUS[ev.from]?.label||ev.from} → ${STATUS[ev.to]?.label||ev.to})`:""}</span></div>;})}</div>;
+  return <div style={{display:"flex",flexDirection:"column",gap:3}}>{rows.map(ev=>{const ms=toMs(ev.at);return <div key={ev.id} style={{fontSize:12,display:"flex",gap:8,flexWrap:"wrap"}}><span style={{color:C.tLight,minWidth:120}}>{ms?new Date(ms).toLocaleString("ko-KR"):""}</span><span style={{fontWeight:600}}>{ACTOR_KO[ev.actor]||ev.actor}</span><span>{EVENT_KO[ev.type]||ev.type}{ev.type==="setMethod"&&ev.detail?` (${METHOD_KO[ev.detail.from]} → ${METHOD_KO[ev.detail.to]})`:""}{ev.from&&ev.to&&ev.from!==ev.to?` (${STATUS[ev.from]?.label||ev.from} → ${STATUS[ev.to]?.label||ev.to})`:""}</span></div>;})}</div>;
 }
 
 // Admin Component
@@ -492,7 +494,7 @@ function AdminDashboard({onLogout}) {
   // New order screens: they call the same server actions as before (handleOrderAction / runOrder); only the buttons and sheets are new.
   const approve=(o,direct)=>setAsk({title:direct?"입금을 직접 확인했나요?":"입금을 확인했나요?",body:"Venmo·Zelle 앱에서 아래 입금이 보이는지 확인해 주세요.",big:<><b style={{fontSize:20}}>{money(o.total)}</b><br/>{o.senderName?<>보낸 사람 <b>{o.senderName}</b>{o.paymentMethod?` (${o.paymentMethod})`:""}</>:"보낸 사람 이름이 없어요"}<br/><span style={{fontSize:12,color:C.tLight}}>{o.orderNum} · {o.customer?.name}</span></>,ok:"네, 승인",cancel:"아직이요",color:C.success,onOk:()=>handleOrderAction(o,"confirm",`${o.orderNum} → ${direct?"결제 확인":"결제 승인"}`)});
   const askCancel=o=>{const held=o.stockDeducted===true;setAsk({title:"주문을 취소할까요?",body:`${o.orderNum} · ${o.customer?.name||""} · ${money(o.total)}. ${held?"잡아 두었던 재고가 되돌아갑니다.":o.stockDeducted===false?"이 주문은 재고를 잡고 있지 않아 재고는 그대로입니다.":"예전 주문이라 재고가 빠졌는지 기록이 없으면 취소되지 않을 수 있습니다."}${o.paymentStatus==="submitted"||o.paymentStatus==="confirmed"?" 이미 입금된 주문이면 환불은 따로 해 주셔야 해요.":""}`,ok:"주문 취소",cancel:"닫기",danger:true,onOk:()=>handleOrderAction(o,"cancel",`${o.orderNum} → 취소`)});};
-  const nextAct=(o,nx)=>{if(nx.k==="pay")return approve(o);if(nx.k==="prep")return handleOrderAction(o,"prepare",`${o.orderNum} → 준비중`);if(nx.k==="pickdone")return handleOrderAction(o,"deliver",`${o.orderNum} → ${o.deliveryMethod==="irvine"?"배달":"픽업"} 완료`);if(nx.k==="deliver")return handleOrderAction(o,"deliver",`${o.orderNum} → 배송완료`);};
+  const nextAct=(o,nx)=>{if(nx.k==="pay")return approve(o);if(nx.k==="prep")return handleOrderAction(o,"prepare",`${o.orderNum} → 준비중`);if(nx.k==="pickdone")return handleOrderAction(o,"deliver",`${o.orderNum} → ${fulfillMethodOf(o)==="irvine"?"배달":"픽업"} 완료`);if(nx.k==="deliver")return handleOrderAction(o,"deliver",`${o.orderNum} → 배송완료`);};
   const reissueAsk=o=>setAsk({title:"링크를 새로 만들까요?",body:`${o.orderNum}: 예전 링크는 더 이상 열리지 않습니다. 손님에게 새 링크를 다시 보내야 해요.`,ok:"새로 만들기",color:C.primary,onOk:()=>reissueLink(o,true)});
   // Archive / delete / note / notice: each goes to the server; the order list refreshes by itself when the server has written the change.
   const showUndo=(text,fn)=>{setUndo({text,fn});if(undoTimer.current)clearTimeout(undoTimer.current);undoTimer.current=setTimeout(()=>setUndo(null),8000);};

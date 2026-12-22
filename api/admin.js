@@ -16,9 +16,9 @@
 //   productRevert  { changeId }                  -> {}   (409 changed_since / already_reverted)
 //   mailSettings    {}                           -> { enabled, ready }
 //   setMailSettings { enabled: boolean }         -> { enabled }
-//   mailPreview     { type: order|receipt|shipped, lang: ko|en, method? } -> { subject, text }  (a made-up order)
+//   mailPreview     { type: order|receipt|shipped|notFound|methodChanged, lang: ko|en, method? } -> { subject, text }  (a made-up order)
 //   resendMail      { orderId, type }            -> { sent: true, at }
-// confirm / revive (receipt), notFound (unless payload.sendMail is false), ship and tracking (shipping mail) also send the automatic mail after the change is
+// confirm / revive (receipt), notFound and setMethod { method } (both unless payload.sendMail is false), ship and tracking (shipping mail) also send the automatic mail after the change is
 // saved. A mail that fails never changes their answer; it is recorded on the order (../server/autoMail.js).
 import { getDb as defaultGetDb, getAdminAuth as defaultGetAuth } from "../server/firebaseAdmin.js";
 import { vercelHandler, reply, errorBody, bearer } from "../server/http.js";
@@ -35,7 +35,9 @@ const BAD_TOKEN = new Set([
 ]);
 
 // The automatic mail an order action is followed by.
-const MAIL_AFTER = { confirm: "receipt", revive: "receipt", ship: "shipped", notFound: "notFound" };
+const MAIL_AFTER = { confirm: "receipt", revive: "receipt", ship: "shipped", notFound: "notFound", setMethod: "methodChanged" };
+// The owner can untick these in the question before the action.
+const OPTIONAL = new Set(["notFound", "methodChanged"]);
 
 export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer, mailTiming }) => async ({ body, headers, now }) => {
   const started = Date.now();
@@ -68,8 +70,7 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer, mailT
       const r = await adminAction(db, body.orderId, body.orderAction, body.payload, now);
       if (!r.ok) return reply(r);
       const type = Object.prototype.hasOwnProperty.call(MAIL_AFTER, body.orderAction) ? MAIL_AFTER[body.orderAction] : null;
-      // The owner can untick the mail in the "not found" question.
-      if (type && !(type === "notFound" && body.payload?.sendMail === false)) await autoSend(db, mail, { orderId: body.orderId, type }, now, mailTiming);
+      if (type && !(OPTIONAL.has(type) && body.payload?.sendMail === false)) await autoSend(db, mail, { orderId: body.orderId, type }, now, mailTiming);
       return { status: 200, body: r.token ? { token: r.token } : {} };
     }
     case "stock": {

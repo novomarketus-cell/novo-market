@@ -3,11 +3,13 @@ import { C, INP, BTN44, GHOST44 } from "./theme";
 import { Pill, LatePill, useWide } from "./ui";
 import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, hasAnyNotice, TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt, paymentText } from "./adminLogic";
 import { toMs, ageText, errKo } from "../adminOrders";
-import { AutoMailPill, AutoMailRows, NotFoundMailOption } from "./AutoMail";
+import { AutoMailPill, AutoMailRows, MailOption } from "./AutoMail";
+import { MethodPicker } from "./MethodPicker";
+import { fulfillMethodOf, originalMethod } from "../fulfill";
 
 const card = { background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14 };
 const lbl = { fontSize: 11, fontWeight: 700, color: C.tLight, marginBottom: 6, letterSpacing: ".03em" };
-const methodIcon = o => (o.deliveryMethod === "irvine" ? "🏠" : isShip(o) ? "📦" : "🏪");
+const methodIcon = o => (fulfillMethodOf(o) === "irvine" ? "🏠" : isShip(o) ? "📦" : "🏪");
 const trackUrl = t => { const s = t.trim(); return s.toUpperCase().startsWith("1Z") ? `https://www.ups.com/track?tracknum=${s}` : s.length >= 20 ? `https://tools.usps.com/go/TrackConfirmAction?tLabels=${s}` : `https://www.fedex.com/fedextrack/?trknbr=${s}`; };
 const REVERT_TO = { payment_submitted: "미입금", preparing: "결제 확인" }; // the only steps back the server allows
 
@@ -46,7 +48,7 @@ function NoteBox({ o, a }) {
 // "Payment not found": asked first, with the box for mailing the customer (on by default).
 const askNotFound = (o, a) => {
   const opt = { sendMail: true };
-  a.ask({ title: "입금을 못 찾았나요?", body: `${o.orderNum}: 결제 대기로 돌리고 입금 기한을 24시간 새로 시작합니다.`, big: <NotFoundMailOption order={o} opt={opt} />, ok: "네, 못 찾았어요", color: "#B7791F", onOk: () => a.act(o, "notFound", `${o.orderNum} → 입금 못 찾음 (결제 대기)`, { sendMail: opt.sendMail }) });
+  a.ask({ title: "입금을 못 찾았나요?", body: `${o.orderNum}: 결제 대기로 돌리고 입금 기한을 24시간 새로 시작합니다.`, big: <MailOption order={o} opt={opt} />, ok: "네, 못 찾았어요", color: "#B7791F", onOk: () => a.act(o, "notFound", `${o.orderNum} → 입금 못 찾음 (결제 대기)`, { sendMail: opt.sendMail }) });
 };
 
 // a = actions from the dashboard: act, ask, copyLink, reissue, trackingChange, trkMark, openMsg, renderEvents
@@ -68,7 +70,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
       <button onClick={() => askNotFound(o, a)} style={{ ...GHOST44, width: "100%" }}>❓ 입금을 못 찾았어요</button>
     </div>}
     {nx && !["ship", "pay"].includes(nx.k) && <button onClick={() => a.next(o, nx)} style={{ ...BTN44, width: "100%", background: nx.k === "prep" ? "#1F6FB2" : "#2C3E50" }}>{nx.label}</button>}
-    {cooking && !isShip(o) && o.status === "confirmed" && <button onClick={() => a.act(o, "deliver", `${o.orderNum} → ${o.deliveryMethod === "irvine" ? "배달" : "픽업"} 완료`)} style={{ ...GHOST44, width: "100%" }}>{o.deliveryMethod === "irvine" ? "🏠 바로 배달 완료" : "📍 바로 픽업 완료"}</button>}
+    {cooking && !isShip(o) && o.status === "confirmed" && <button onClick={() => a.act(o, "deliver", `${o.orderNum} → ${fulfillMethodOf(o) === "irvine" ? "배달" : "픽업"} 완료`)} style={{ ...GHOST44, width: "100%" }}>{fulfillMethodOf(o) === "irvine" ? "🏠 바로 배달 완료" : "📍 바로 픽업 완료"}</button>}
     {o.status === "pending_payment" && <div style={{ ...card, background: "#EEF0F3", border: "none", color: C.tLight, padding: 12, fontSize: 14 }}>손님이 아직 “I Paid”를 누르지 않았어요. ({toMs(o.createdAt) ? `${ageText(toMs(o.createdAt), now)} 전 주문` : "주문 시각 모름"})</div>}
     {(late || sLate) && <div style={{ ...card, background: C.dLight, borderColor: "#F3B8B2", padding: 12 }}>
       <div style={{ ...lbl, color: C.danger }}>{late ? `입금 기한 지남 · 주문 후 ${ageText(toMs(o.createdAt), now)}` : `발송 지연 · 입금 확인 후 ${ageText(toMs(o.updatedAt), now)}`}</div>
@@ -80,6 +82,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
         {["pay", "ship"].flatMap(k => noticesOf(o, k)).sort((x, y) => (toMs(x.at) || 0) - (toMs(y.at) || 0)).map((n, i) => <div key={i}>✉️ {noticeLine(n, now)}</div>)}
       </div>
     </div>}
+    <MethodPicker o={o} a={a} />
     <AutoMailRows o={o} now={now} />
     <div>
       <div style={lbl}>연락처 · 배송</div>
@@ -87,7 +90,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
       <KV icon="📞">{o.phone || "-"}</KV>
       <KV icon="✉️">{o.email || <span style={{ color: C.tLight }}>이메일 없음</span>}</KV>
       {o.igHandle && <KV icon="📷">@{o.igHandle}</KV>}
-      <KV icon={isShip(o) ? "📍" : methodIcon(o)}>{addressLine(o) || <span style={{ color: C.tLight }}>{o.deliveryMethod === "irvine" ? "얼바인 배달 (주소 없음)" : "주소 없음"}</span>}{o.customer && o.customer.gateCode ? ` · Gate: ${o.customer.gateCode}` : ""}</KV>
+      <KV icon={isShip(o) ? "📍" : methodIcon(o)}>{addressLine(o) || <span style={{ color: C.tLight }}>{fulfillMethodOf(o) === "irvine" ? "얼바인 배달 (주소 없음)" : "주소 없음"}</span>}{o.customer && o.customer.gateCode ? ` · Gate: ${o.customer.gateCode}` : ""}</KV>
       {o.trackingNum && <KV icon="🚚"><a href={trackUrl(o.trackingNum)} target="_blank" rel="noopener noreferrer" style={{ color: "#7A4BB0", fontWeight: 600 }}>{o.trackingNum} →</a></KV>}
       {paymentText(o) && <KV icon="💳">{paymentText(o)}{paidAt ? ` · I Paid ${ageText(paidAt, now)} 전` : ""}</KV>}
     </div>
@@ -96,7 +99,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
       <div style={{ background: "#F8F9FA", borderRadius: 10, padding: "6px 12px", fontSize: 14 }}>
         {(o.items || []).map((it, i) => <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "5px 0", borderBottom: `1px solid ${C.border}` }}><span style={{ overflowWrap: "anywhere" }}>{itemLabel(it)} × {it.qty}</span><span>{money(it.price * it.qty)}</span></div>)}
         {(o.discount || 0) > 0 && <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", color: C.danger }}><span>할인</span><span>-{money(o.discount)}</span></div>}
-        <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", color: C.tLight }}><span>배송비</span><span>{!isShip(o) ? "없음" : o.shipping === 0 ? "무료" : money(o.shipping)}</span></div>
+        <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", color: C.tLight }}><span>배송비</span><span>{originalMethod(o) !== "delivery" ? "없음" : o.shipping === 0 ? "무료" : money(o.shipping)}</span></div>
         <div style={{ display: "flex", justifyContent: "space-between", padding: "6px 0 3px", fontWeight: 700 }}><span>합계</span><span>{money(o.total)}</span></div>
       </div>
     </div>
