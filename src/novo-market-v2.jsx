@@ -1,6 +1,7 @@
 import { Fragment, useState, useEffect, useMemo, useRef } from "react";
-import { subscribeProducts, subscribeCategories } from "./firebase";
-import { orderApi } from "./api";
+import { subscribeProducts, subscribeCategories, subscribeAuth, getAdminClaims, getAdminIdToken } from "./firebase";
+import { orderApi, setVisitorTokenSource, onSiteClosed } from "./api";
+import { watchSite } from "./siteGate";
 import { computeTotals } from "./totals";
 import { FREE_SHIP, shippingFor } from "./shipping";
 import FramedImg from "./FramedImg";
@@ -106,6 +107,9 @@ const T = {
   en: {
     annc:"Korean baby & kids food, here in the US",
     langBtn:"한", langName:"한국어로 보기",
+    soonTitle:"Coming soon", soonBody:"We're getting NOVO MARKET ready. Please check back soon.", soonNews:"News and questions on Instagram",
+    soonFailed:"We couldn't check the shop's status. Please check your connection and try again.", soonRetry:"Try again",
+    previewBand:"Admin preview · Closed to customers",
     search:"Search products or brands",
     tHome:"Home", allProducts:"All products", nShop:"Shop", tBrands:"Brands", cart:"Cart", history:"Orders",
     fAll:"All", fBulk:"Bulk deals", tagName:x => ({ "무염":"No salt", "유기농":"Organic", "무첨가":"No additives", "저염":"Low salt" }[x] || x),
@@ -230,6 +234,9 @@ const T = {
   ko: {
     annc:"미국에서 받는 한국 이유식·유아식 재료",
     langBtn:"EN", langName:"Switch to English",
+    soonTitle:"곧 오픈합니다", soonBody:"NOVO MARKET을 준비하고 있어요. 조금만 기다려 주세요.", soonNews:"새 소식과 문의는 인스타그램에서",
+    soonFailed:"가게 상태를 확인하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.", soonRetry:"다시 시도",
+    previewBand:"관리자 미리보기 · 손님에게는 닫혀 있음",
     search:"이유식 재료, 브랜드 검색",
     tHome:"홈", allProducts:"전체 상품", nShop:"쇼핑", tBrands:"브랜드관", cart:"장바구니", history:"주문조회",
     fAll:"전체", fBulk:"묶음할인", tagName:x => x,
@@ -515,7 +522,45 @@ function Gallery({ media, name, fallback, dim, t }) {
 /* ═══════════════════════════════════════════════════════
    MAIN — Firebase connected
    ═══════════════════════════════════════════════════════ */
+/* Before launch: the shop is shown only when the server says it is open, or to a signed-in admin (src/siteGate.js).
+   Shop is not mounted otherwise, so nothing of it is drawn and no product subscription starts. */
+setVisitorTokenSource(getAdminIdToken);
+
+function ComingSoon({ state, onRetry }) {
+  const [lang, setLang] = useState(() => readLang(loadJSON(STORE, LANG_KEY)) || "ko");
+  const t = T[lang];
+  const toggle = () => { const next = lang === "ko" ? "en" : "ko"; setLang(next); saveJSON(STORE, LANG_KEY, next); };
+  return <div className="nv" lang={lang} style={{ fontFamily: FT, color: C.ink, background: C.wh, minHeight: "100vh", display: "flex", flexDirection: "column", WebkitFontSmoothing: "antialiased", wordBreak: "keep-all" }}>
+    {state !== "checking" && <div style={{ display: "flex", justifyContent: "flex-end", padding: "14px 16px 0" }}>
+      <button type="button" onClick={toggle} aria-label={t.langName} style={{ ...PILL, fontSize: 12.5, fontWeight: 700, padding: "6px 11px", color: C.mid, boxShadow: `inset 0 0 0 1px ${C.line}` }}>{t.langBtn}</button>
+    </div>}
+    <main style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", padding: "32px 24px 72px" }}>
+      <img src={NOVO_LOGO} alt="NOVO MARKET" style={{ width: 96, height: 96, objectFit: "contain" }} />
+      {state === "checking" ? <div role="status" aria-busy="true" style={{ marginTop: 20, color: C.light, fontSize: 20 }}>…</div> : <>
+        <h1 style={{ ...H1, fontSize: 30, marginTop: 24 }}>{t.soonTitle}</h1>
+        <p style={{ fontSize: 15, color: C.mid, lineHeight: 1.7, margin: "12px 0 0", maxWidth: 340 }}>{t.soonBody}</p>
+        {state === "failed" && <>
+          <p role="alert" style={{ ...NOTE, margin: "22px 0 0", maxWidth: 340 }}>{t.soonFailed}</p>
+          <button type="button" onClick={onRetry} style={{ ...BTN, marginTop: 14 }}>{t.soonRetry}</button>
+        </>}
+        <p style={{ fontSize: 13, color: C.mid, margin: "32px 0 4px" }}>{t.soonNews}</p>
+        <a href={`https://instagram.com/${INSTA}`} target="_blank" rel="noreferrer" style={{ color: C.pri, fontWeight: 700, fontSize: 15, textDecoration: "none", padding: "8px 4px" }}>@{INSTA}</a>
+      </>}
+    </main>
+  </div>;
+}
+
 export default function NovoMarket() {
+  const [site, setSite] = useState("checking");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => watchSite({ fetchSite: () => orderApi("site"), subscribeAuth, getClaims: getAdminClaims, onState: setSite }), [attempt]);
+  // The owner closed the shop while this page was open: the server refuses the next call, so ask again
+  useEffect(() => { if (site === "open") return onSiteClosed(() => setAttempt(a => a + 1)); }, [site]);
+  if (site === "open" || site === "preview") return <Shop preview={site === "preview"} />;
+  return <ComingSoon state={site} onRetry={() => setAttempt(a => a + 1)} />;
+}
+
+function Shop({ preview }) {
   const vw = useWidth();
   const wide = vw >= 960; // desktop layout
   const cols = vw >= 1180 ? 5 : vw >= 960 ? 4 : vw >= 640 ? 3 : 2;
@@ -1949,6 +1994,7 @@ export default function NovoMarket() {
   const waiting = (!loaded || stuck) && (["home", "shop", "brands"].includes(page) || (page === "cart" && step < 2));
 
   return <div className="nv" lang={lang} style={{ fontFamily: FT, color: C.ink, background: C.wh, minHeight: "100vh", display: "flex", flexDirection: "column", WebkitFontSmoothing: "antialiased", wordBreak: "keep-all" }}>
+    {preview && <div role="note" style={{ background: C.note, color: C.noteInk, textAlign: "center", fontSize: 12.5, fontWeight: 700, lineHeight: 1.5, padding: "7px 12px" }}>{t.previewBand}</div>}
     {(wide || listPage) && header}
     <main style={{ flex: 1, paddingBottom: listPage ? 0 : wide ? 64 : 32 }}>
       {waiting ? (stuck ? (

@@ -121,6 +121,7 @@ const LOCK_SEED = {
   "orderRequests/r1": { orderId: "o1", createdAt: at, expireAt: at },
   "rateLimits/k1": { count: 1, windowStart: at },
   "secrets/x": { a: 1 },
+  "settings/site": { open: false },
 };
 
 async function seedLock() {
@@ -142,6 +143,8 @@ const TABLE = [
   ["products", "products/p1", ALL, READ_ONLY],
   ["categories", "categories/noodle", ALL, READ_ONLY],
   ["secrets (unknown collection)", "secrets/x", NONE, NONE],
+  // Whether the shop is open: only the server reads and writes it.
+  ["settings", "settings/site", NONE, NONE],
 ];
 
 for (const [name, path, adminMay, othersMay] of TABLE) {

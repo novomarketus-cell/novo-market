@@ -23,6 +23,8 @@ const admin = await auth.createUser({ email: ADMIN_EMAIL, password: PASSWORD });
 await auth.setCustomUserClaims(admin.uid, { admin: true });
 await auth.createUser({ email: USER_EMAIL, password: PASSWORD });
 
+// Open, so the local shop works as after launch. Close it on /admin → 더보기 to see the pre-launch screen.
+await db.doc("settings/site").set({ open: true });
 await db.doc("categories/noodle").set({ nameKo: "국수", nameEn: "Noodles" });
 await db.doc("products/p1").set({
   category: "noodle", brand: "NOVO", nameKo: "아이국수", nameEn: "Baby Noodles",

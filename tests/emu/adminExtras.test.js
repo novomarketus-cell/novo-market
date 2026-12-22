@@ -6,7 +6,7 @@ import { getDb, getAdminAuth } from "../../server/firebaseAdmin.js";
 import { createAdminHandler } from "../../api/admin.js";
 import { handle as orderHandle } from "../../api/order.js";
 import { createMailer } from "../../server/notices.js";
-import { requireEmulators, db, clearFirestore, seedProduct, valid, seedOrder, idTokenFor, orderByToken } from "./helpers.js";
+import { requireEmulators, db, clearFirestore, seedProduct, valid, seedOrder, idTokenFor, orderByToken, openSite } from "./helpers.js";
 
 const PASSWORD = "test-only-123";
 const ADMIN_EMAIL = "extras-admin@example.test";
@@ -46,6 +46,7 @@ before(async () => {
 });
 beforeEach(async () => {
   await clearFirestore();
+  await openSite();
   await seedProduct("puff", { price: 20, stock: 50 });
   sent = []; resendAnswer = { ok: true, status: 200 }; keyNow = FAKE_KEY;
 });

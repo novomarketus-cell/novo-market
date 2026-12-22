@@ -18,6 +18,8 @@ export const clearFirestore = async () => {
   if (!r.ok) throw new Error("could not clear the Firestore emulator: " + r.status);
 };
 
+// The shop is closed until settings/site says open (server/siteState.js).
+export const openSite = (open = true) => db().doc("settings/site").set({ open });
 export const seedProduct = (id, data) => db().doc(`products/${id}`).set({ nameKo: id, nameEn: id, active: true, ...data });
 export const stockOf = async id => (await db().doc(`products/${id}`).get()).data().stock;
 export const variantStock = async (id, label) => (await db().doc(`products/${id}`).get()).data().variants.find(v => v.label === label).stock;

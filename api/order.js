@@ -5,42 +5,63 @@
 //   edit    { token, lines, expectedTotal? }       -> { view }
 //   cancel  { token }                              -> { view }
 //   promo   { code }                               -> { promo }
+//   site    {}                                     -> { open }
+// Before launch the shop is closed (../server/siteState.js): every action but "site" answers 403 site_closed,
+// unless the request carries an admin's ID token (Authorization: Bearer), checked as /api/admin does.
 // A response only ever carries publicView of the caller's own order (and its token on create).
-import { getDb as defaultGetDb } from "../server/firebaseAdmin.js";
-import { vercelHandler, reply, errorBody } from "../server/http.js";
+import { getDb as defaultGetDb, getAdminAuth as defaultGetAuth } from "../server/firebaseAdmin.js";
+import { vercelHandler, reply, errorBody, bearer } from "../server/http.js";
+import { isSiteOpen } from "../server/siteState.js";
 import { hitRate, HOUR, LIMITS } from "../server/rateLimit.js";
 import { createOrder, getView, customerAction, checkPromo } from "../server/store.js";
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const NOT_FOUND = () => ({ status: 404, body: errorBody("not_found") });
 
-export const createOrderHandler = ({ getDb }) => async ({ body, ip, now }) => {
+const TOKEN_ACTIONS = new Set(["get", "paid", "edit", "cancel"]);
+
+// Only for a closed site. No token, a bad one or one that cannot be checked: an ordinary customer.
+const isAdminRequest = async (headers, getAuth) => {
+  const idToken = bearer(headers);
+  if (!idToken) return false;
+  try {
+    return (await getAuth().verifyIdToken(idToken, true)).admin === true;
+  } catch {
+    return false;
+  }
+};
+
+export const createOrderHandler = ({ getDb, getAuth = defaultGetAuth }) => async ({ body, headers, ip, now }) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: errorBody("bad_input") };
   const { action } = body;
+  // A malformed token gets the same answer as an unknown one, without touching the database.
+  if (TOKEN_ACTIONS.has(action) && (typeof body.token !== "string" || !TOKEN.test(body.token))) return NOT_FOUND();
+  const db = getDb();
+  // The one place the site lock is checked, before any counter or order write. It stands in front of the whole
+  // switch, so an action added later is locked too.
+  const open = await isSiteOpen(db);
+  if (action === "site") return { status: 200, body: { open } };
+  if (!open && !(await isAdminRequest(headers, getAuth))) return reply({ code: "site_closed" });
   switch (action) {
     case "create": {
       const { action: _a, ...raw } = body;
-      const r = await createOrder(getDb(), raw, { now, ip });
+      const r = await createOrder(db, raw, { now, ip });
       return r.ok ? { status: 200, body: { token: r.token, view: r.view } } : reply(r);
     }
     case "get": {
-      // A malformed token gets the same answer as an unknown one, without touching the database.
-      if (typeof body.token !== "string" || !TOKEN.test(body.token)) return NOT_FOUND();
-      const view = await getView(getDb(), body.token, now);
+      const view = await getView(db, body.token, now);
       return view ? { status: 200, body: { view } } : NOT_FOUND();
     }
     case "paid":
     case "edit":
     case "cancel": {
-      if (typeof body.token !== "string" || !TOKEN.test(body.token)) return NOT_FOUND();
       const payload = action === "paid" ? { paymentMethod: body.paymentMethod, senderName: body.senderName }
         : action === "edit" ? { lines: body.lines, expectedTotal: body.expectedTotal }
         : {};
-      const r = await customerAction(getDb(), body.token, action, payload, now);
+      const r = await customerAction(db, body.token, action, payload, now);
       return r.ok ? { status: 200, body: { view: r.view } } : reply(r);
     }
     case "promo": {
-      const db = getDb();
       if (!(await hitRate(db, `promo:ip:${ip}`, LIMITS.promoPerIp, HOUR, now))) return reply({ code: "rate_limited" });
       const promo = await checkPromo(db, body.code, now);
       return promo ? { status: 200, body: { promo } } : reply({ code: "bad_promo" });
