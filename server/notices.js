@@ -31,7 +31,8 @@ export const validEmail = e => typeof e === "string" && e.length <= 120 && /^[^@
 export const createMailer = ({ getKey, fetchImpl }) => ({
   ready: () => typeof getKey() === "string" && getKey().trim() !== "",
   // -> { ok: true } | { ok: false, code: "email_not_configured" | "email_failed", detail? }
-  send: async ({ to, subject, text, timeoutMs = TIMEOUT_MS }) => {
+  // attachments: [{ filename, content }] with base64 content, as Resend takes them.
+  send: async ({ to, subject, text, attachments, timeoutMs = TIMEOUT_MS }) => {
     const key = getKey();
     if (typeof key !== "string" || !key.trim()) return { ok: false, code: "email_not_configured" };
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
@@ -40,7 +41,7 @@ export const createMailer = ({ getKey, fetchImpl }) => ({
       const res = await fetchImpl(API, {
         method: "POST",
         headers: { authorization: `Bearer ${key.trim()}`, "content-type": "application/json" },
-        body: JSON.stringify({ from: FROM, to: [to], reply_to: REPLY_TO, subject, text }),
+        body: JSON.stringify({ from: FROM, to: [to], reply_to: REPLY_TO, subject, text, ...(attachments ? { attachments } : {}) }),
         ...(ctrl ? { signal: ctrl.signal } : {}),
       });
       if (!res || !res.ok) return { ok: false, code: "email_failed", detail: { status: res ? res.status : 0 } };

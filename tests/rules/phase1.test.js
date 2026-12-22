@@ -42,6 +42,7 @@ const SEED = {
   "orders/o1": { status: "pending_payment", total: 20 },
   "orders/o1/events/e1": { at, type: "created", by: "customer" },
   "stockLog/l1": { at, productId: "p1", delta: -1, orderId: "o1" },
+  "orders/o1/files/f1": { kind: "receipt", createdAt: at, sentAt: at },
 };
 
 async function seed() {
@@ -82,6 +83,16 @@ const ADMIN_READ_ONLY = {
   "orders/{id}/events": { path: "orders/o1/events/e1", coll: "orders/o1/events" },
   stockLog: { path: "stockLog/l1", coll: "stockLog" },
 };
+
+// The kept PDFs of an order: only the server reads them (the admin page asks /api/admin).
+for (const [role, ctx] of Object.entries(ROLES)) {
+  test(`orders/{id}/files: ${role} is refused everything`, async () => {
+    await seed();
+    const db = ctx().firestore();
+    assert.deepEqual(await mismatches(db, { path: "orders/o1/files/f1", coll: "orders/o1/files" }, NONE), []);
+    await assertFails(getDocs(collectionGroup(db, "files")));
+  });
+}
 
 for (const [name, target] of Object.entries(ADMIN_READ_ONLY)) {
   for (const [role, ctx] of Object.entries(ROLES)) {

@@ -21,6 +21,8 @@
 //   refund          { orderId, requestId, amount, method: venmo|zelle, reason: shipping|soldout|cancel|other, note?, sendMail? }
 //                                                -> { refundId }   (a record only: the owner sends the money by hand; mails unless sendMail is false)
 //   refundCancel    { orderId, refundId }        -> {}   (never mails)
+//   orderPdf        { orderId, kind: order|receipt, fresh? } -> { filename, data (base64), createdAt, sentAt }
+//                     the copy that was mailed, or a new one (../server/orderFiles.js)
 //   refundPreview   { orderId, amount, method, reason, note? } -> { subject, text }
 // confirm / revive (receipt), notFound and setMethod { method } (both unless payload.sendMail is false), ship and tracking (shipping mail) also send the automatic mail after the change is
 // saved. A mail that fails never changes their answer; it is recorded on the order (../server/autoMail.js).
@@ -31,6 +33,7 @@ import { adminAction, adjustStock, applyTracking, setAdminNote, archiveOrder, de
 import { defaultMailer } from "../server/notices.js";
 import { saveProduct, listProductChanges, revertProductChange } from "../server/productHistory.js";
 import { autoSend, autoSendBatch, resendMail, getMailSettings, setMailSettings, previewMail, previewRefund } from "../server/autoMail.js";
+import { adminPdf } from "../server/orderFiles.js";
 
 // Token problems that mean "sign in again" (401). Anything else is re-thrown.
 const BAD_TOKEN = new Set([
@@ -134,6 +137,12 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer, mailT
       const r = await previewRefund(db, { orderId: body.orderId, amount: body.amount, method: body.method, reason: body.reason, note: body.note }, now);
       return r.ok ? { status: 200, body: { subject: r.subject, text: r.text } } : reply(r);
     }
+    case "orderPdf": {
+      const r = await adminPdf(db, { orderId: body.orderId, kind: body.kind, fresh: body.fresh }, now);
+      if (!r.ok) return reply(r);
+      const { ok: _ok, ...file } = r;
+      return { status: 200, body: file };
+    }
     case "mailSettings":
       return { status: 200, body: await getMailSettings(db, mail) };
     case "setMailSettings": {
@@ -145,7 +154,7 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer, mailT
       return r.ok ? { status: 200, body: { subject: r.subject, text: r.text } } : reply(r);
     }
     case "resendMail": {
-      const r = await resendMail(db, mail, { orderId: body.orderId, type: body.type, refundId: body.refundId }, now);
+      const r = await resendMail(db, mail, { orderId: body.orderId, type: body.type, refundId: body.refundId }, now, mailTiming);
       if (!r.ok) return reply(r);
       return { status: 200, body: { sent: true, at: now, ...(r.recorded === false ? { recorded: false } : {}) } };
     }

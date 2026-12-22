@@ -20,7 +20,7 @@ test("/api/ paths are not rewritten, so they reach the functions (or 404)", () =
 });
 
 test("functions, region and headers are set", () => {
-  assert.deepEqual(config.functions, { "api/*.js": { maxDuration: 15 } });
+  assert.deepEqual(config.functions, { "api/*.js": { maxDuration: 15, includeFiles: "server/fonts/**" } });
   assert.deepEqual(config.regions, ["sfo1"]);
   const headersFor = path => Object.fromEntries((config.headers || []).filter(h => matches(h.source, path)).flatMap(h => h.headers.map(x => [x.key, x.value])));
   assert.deepEqual(headersFor("/api/order"), { "Cache-Control": "no-store" });

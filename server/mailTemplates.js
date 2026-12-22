@@ -8,18 +8,18 @@ import { METHOD_LABEL, reasonText } from "../src/refunds.js";
 
 const SITE = "https://www.novomarket.us"; // never the request's Host header
 // Same values as the order page (src/order-view.jsx) and the customer page's bpAddr / bpHours.
-const VENMO = "@novo_market";
-const ZELLE = "949-330-9090";
-const PICKUP_ADDRESS = "6905 Oslo Circle, Ste I, Buena Park, CA 90621";
-const PICKUP_HOURS = { ko: "월–금 9AM–5PM, 토 8AM–4PM", en: "Mon–Fri 9AM–5PM, Sat 8AM–4PM" };
+export const VENMO = "@novo_market";
+export const ZELLE = "949-330-9090";
+export const PICKUP_ADDRESS = "6905 Oslo Circle, Ste I, Buena Park, CA 90621";
+export const PICKUP_HOURS = { ko: "월–금 9AM–5PM, 토 8AM–4PM", en: "Mon–Fri 9AM–5PM, Sat 8AM–4PM" };
 
-const oneLine = s => String(s ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 120);
-const money = n => `$${(Number(n) || 0).toFixed(2)}`;
+export const oneLine = s => String(s ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 120);
+export const money = n => `$${(Number(n) || 0).toFixed(2)}`;
 
 const partsFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "numeric", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit", hourCycle: "h23" });
 const KO_DOW = { Sun: "일", Mon: "월", Tue: "화", Wed: "수", Thu: "목", Fri: "금", Sat: "토" };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const pacificTime = (ms, en) => {
+export const pacificTime = (ms, en) => {
   const p = Object.fromEntries(partsFmt.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
   const h = Number(p.hour) % 24;
   const clock = `${h % 12 || 12}:${p.minute}`;
@@ -28,7 +28,7 @@ const pacificTime = (ms, en) => {
     : `${p.month}월 ${p.day}일(${KO_DOW[p.weekday]}) ${h < 12 ? "오전" : "오후"} ${clock} PT`;
 };
 
-const dayOnly = (ms, en) => {
+export const dayOnly = (ms, en) => {
   const p = Object.fromEntries(partsFmt.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
   return en ? `${MONTHS[Number(p.month) - 1]} ${p.day}` : `${p.month}월 ${p.day}일`;
 };
@@ -45,7 +45,7 @@ const amountLines = (o, en) => [
 
 const pickupLines = en => [`${en ? "Pickup" : "픽업 장소"}: ${PICKUP_ADDRESS}`, `${en ? "Hours" : "영업시간"}: ${PICKUP_HOURS[en ? "en" : "ko"]}`];
 // Said only to the customer whose order it is: the drop-off is not advertised anywhere.
-const dropOffLine = en => (en ? "We will bring it to you ourselves." : "저희가 직접 가져다드려요.");
+export const dropOffLine = en => (en ? "We will bring it to you ourselves." : "저희가 직접 가져다드려요.");
 
 const linkLine = (o, en) => (o.token ? `${en ? "View your order" : "주문 보기"}: ${SITE}/o/${o.token}` : null);
 const signOff = en => [en ? "Questions? Just reply to this email." : "궁금한 점은 이 메일에 답장해 주세요.", "NOVO MARKET"];

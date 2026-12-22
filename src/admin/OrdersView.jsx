@@ -6,6 +6,7 @@ import { toMs, ageText, errKo } from "../adminOrders";
 import { AutoMailPill, AutoMailRows, MailOption } from "./AutoMail";
 import { MethodPicker } from "./MethodPicker";
 import { RefundSection } from "./Refunds";
+import { OrderPdfRows } from "./OrderPdf";
 import { refundableLeft } from "../refunds";
 import { fulfillMethodOf, originalMethod } from "../fulfill";
 
@@ -86,6 +87,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
     </div>}
     <MethodPicker o={o} a={a} />
     <AutoMailRows o={o} now={now} />
+    <OrderPdfRows key={`pdf-${o._docId}`} o={o} now={now} />
     <RefundSection o={o} now={now} a={a} />
     <div>
       <div style={lbl}>연락처 · 배송</div>

@@ -6,6 +6,8 @@
 // (firestore.rules closes it); the admin page goes through /api/admin.
 import { autoMailContent, sampleOrder } from "./mailTemplates.js";
 import { validEmail } from "./notices.js";
+import { makeOrderPdf, savePdf } from "./orderFiles.js";
+import { PDF_KINDS, pdfFileName } from "../src/orderPdfRules.js";
 import { safeId } from "./store.js";
 import { ratesInTx, LIMITS, ALL_MAIL_KEY } from "./rateLimit.js";
 import { AUTO_TYPES, MARKS, autoMailFits, autoMailState, recordKey } from "../src/autoMailRules.js";
@@ -15,6 +17,7 @@ import { METHODS } from "../src/fulfill.js";
 export const AUTO_TIMEOUT_MS = 4000;  // one automatic mail
 export const BATCH_BUDGET_MS = 6000;  // all shipping mails of one tracking upload
 const REQUEST_MS = 10000;             // no new mail is started this long after the request began (the function has 15 s)
+export const PDF_TIMEOUT_MS = 1500;   // making a mail's PDF, and again keeping it
 const DAY_MS = 86400000;
 const isType = type => AUTO_TYPES.includes(type) || type === "refund";
 const SETTINGS = "settings/mail";
@@ -86,24 +89,32 @@ const claim = (db, ref, mail, { type, refundId, manual, outOfTime }, now) => db.
 });
 
 // The mailer has its own time limit; this one holds even if the request ignores it.
-const within = (promise, ms) => {
+const within = (promise, ms, onLate = { ok: false, code: "email_failed", detail: { timeout: true } }) => {
   let timer;
-  const late = new Promise(resolve => { timer = setTimeout(() => resolve({ ok: false, code: "email_failed", detail: { timeout: true } }), ms); });
+  const late = new Promise(resolve => { timer = setTimeout(() => resolve(onLate), ms); });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
+
+// The PDF is an extra: whatever goes wrong with it, the mail and the order go on as they are.
+const extra = async (work, ms) => {
+  try { return await within(Promise.resolve().then(work), ms, null); } catch (e) { logError(e); return null; }
 };
 
 const reasonOf = r => (r.code === "email_not_configured" ? "not_configured"
   : r.detail?.timeout ? "timeout" : r.detail?.status ? `http_${r.detail.status}` : "no_answer");
 
-const send = async (db, mail, { orderId, type, refundId, manual = false, outOfTime = false, timeoutMs }, now) => {
+const send = async (db, mail, { orderId, type, refundId, manual = false, outOfTime = false, timeoutMs, pdf = {} }, now) => {
   if (!safeId(orderId)) return fail("not_found");
   const ref = db.doc(`orders/${orderId}`);
   const claimed = await claim(db, ref, mail, { type, refundId, manual, outOfTime }, now);
   if (!claimed.ok) return claimed;
+  const { make = makeOrderPdf, save = savePdf, timeoutMs: pdfMs = PDF_TIMEOUT_MS } = pdf;
+  const bytes = PDF_KINDS.includes(type) ? await extra(() => make(type, claimed.order, now), pdfMs) : null;
   let sent;
   try {
     const { subject, text } = autoMailContent(type, claimed.order, claimed.order.refunds?.find(r => r.id === refundId));
-    const message = { to: claimed.order.email, subject, text, ...(timeoutMs ? { timeoutMs } : {}) };
+    const attachments = bytes ? [{ filename: pdfFileName(type, claimed.order.orderNum), content: bytes.toString("base64") }] : null;
+    const message = { to: claimed.order.email, subject, text, ...(attachments ? { attachments } : {}), ...(timeoutMs ? { timeoutMs } : {}) };
     sent = await (timeoutMs ? within(mail.send(message), timeoutMs) : mail.send(message));
   } catch {
     sent = { ok: false, code: "email_failed" };
@@ -112,19 +123,21 @@ const send = async (db, mail, { orderId, type, refundId, manual = false, outOfTi
   // If this write fails the record stays "sending", which reads as "not sent" after two minutes.
   let recorded = true;
   try { await ref.update({ [`autoMail.${recordKey(type, refundId)}`]: { ...record, ...claimed.mark } }); } catch (e) { recorded = false; logError(e); }
+  // Kept exactly as it was mailed.
+  if (sent.ok && bytes) await extra(() => save(db, orderId, { kind: type, data: bytes, now, sent: true }), pdfMs);
   return sent.ok ? { ok: true, ...(recorded ? {} : { recorded: false }) } : fail(sent.code, sent.detail);
 };
 
 // The owner's "send again": not held back by the switch or the order-mail limits, only by the day's total.
-export const resendMail = async (db, mail, { orderId, type, refundId } = {}, now) => {
+export const resendMail = async (db, mail, { orderId, type, refundId } = {}, now, { pdf } = {}) => {
   if (!isType(type) || (type === "refund" && typeof refundId !== "string")) return fail("bad_input", { field: "type" });
-  return send(db, mail, { orderId, type, refundId, manual: true }, now);
+  return send(db, mail, { orderId, type, refundId, manual: true, pdf }, now);
 };
 
 // One automatic mail; true if it went out. Never throws: the order change it follows has already happened.
-export const autoSend = async (db, mail, { orderId, type, refundId }, now, { timeoutMs = AUTO_TIMEOUT_MS } = {}) => {
+export const autoSend = async (db, mail, { orderId, type, refundId }, now, { timeoutMs = AUTO_TIMEOUT_MS, pdf } = {}) => {
   try {
-    if (await enabled(db)) return (await send(db, mail, { orderId, type, refundId, timeoutMs }, now)).ok;
+    if (await enabled(db)) return (await send(db, mail, { orderId, type, refundId, timeoutMs, pdf }, now)).ok;
   } catch (e) { logError(e); }
   return false;
 };

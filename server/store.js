@@ -332,14 +332,17 @@ export const archiveOrder = (db, orderId, archived, now) => onOrder(db, orderId,
   return { ok: true };
 });
 
-// Permanent delete: the order, its history events and its short code. The stock log keeps its rows (they only name the order id).
+// Permanent delete: the order, its history events, its kept PDFs (./orderFiles.js) and its short code. The stock log keeps its rows (they only name the order id).
 // A one-line record (order number, status, time; no customer data) stays in the server-only collection deletedOrders.
 export const deleteOrder = (db, orderId, now) => onOrder(db, orderId, async (order, ref, tx) => {
   const events = await tx.get(ref.collection("events").limit(MAX_DELETE_EVENTS + 1));
   if (events.size > MAX_DELETE_EVENTS) return fail("not_deletable");
   const r = planDelete(order, events.docs.map(d => d.data().type));
   if (!r.ok) return r;
-  for (const d of events.docs) tx.delete(d.ref);
+  // select(): the references only, not the bytes. One transaction writes at most 500 documents.
+  const files = await tx.get(ref.collection("files").select().limit(MAX_DELETE_EVENTS));
+  if (events.size + files.size >= MAX_DELETE_EVENTS - 5) return fail("not_deletable");
+  for (const d of [...events.docs, ...files.docs]) tx.delete(d.ref);
   if (typeof order.code === "string" && safeId(order.code)) tx.delete(db.doc(`orderCodes/${order.code}`));
   tx.delete(ref);
   tx.set(db.collection("deletedOrders").doc(), { orderNum: order.orderNum ?? null, status: order.status, at: Timestamp.fromMillis(now) });
