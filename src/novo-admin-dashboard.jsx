@@ -29,7 +29,7 @@ import ProductHistory from "./admin/ProductHistory";
 import { prepTargets, infoPatch, shapeStockDelta } from "./admin/productEdit";
 import { ConfirmSheet, MessageSheet, useWide, useVisibleBox } from "./admin/ui";
 import { salesSummary, laDay, nextStep, money, noticeAllowed, canDeleteProduct, fmtOrderAt, handWord, PAY_NAME } from "./admin/adminLogic";
-import { errKo, skipReasonKo, toMs, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
+import { errKo, skipReasonKo, toMs, holdsStock, isUnpaidHold, isOverdue, stillOverdue, stillCancellable, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
 
 // MODULE-LEVEL CONSTANTS (never re-created)
 const STATUS = {
@@ -400,7 +400,7 @@ function AdminDashboard({onLogout}) {
   const [editPid,setEditPid]=useState(null);const [pfInitial,setPfInitial]=useState(null);
   const [showPrF,setShowPrF]=useState(false);const [editPrCode,setEditPrCode]=useState(null);const [showCatF,setShowCatF]=useState(false);const [catForm,setCatForm]=useState({id:"",nameKo:"",nameEn:""});const [editCatId,setEditCatId]=useState(null);
   const [oTab,setOTab]=useState("submitted");const [oMeth,setOMeth]=useState("all");const [openOrderId,setOpenOrderId]=useState(null);const [oSub,setOSub]=useState("list");const [packed,setPacked]=useState({});const [bulkIds,setBulkIds]=useState([]);const [ask,setAsk]=useState(null);const [msg,setMsg]=useState(null);const [trkMark,setTrkMark]=useState({});const [stockMark,setStockMark]=useState({});const [lowOnly,setLowOnly]=useState(false);const [showClean,setShowClean]=useState(false);const markTimers=useRef({});const wide=useWide();const [search,setSearch]=useState("");const [notif,setNotif]=useState("");const [notifErr,setNotifErr]=useState(false);const notiTimer=useRef(null);const [csvResult,setCsvResult]=useState(null);const [prf,setPrf]=useState({code:"",type:"percent",value:0,minOrder:0,active:true});
-  const trackingTimers=useRef({});const stockTimers=useRef({});const pendingStock=useRef({});const busyIds=useRef({});const productsRef=useRef([]);
+  const trackingTimers=useRef({});const stockTimers=useRef({});const pendingStock=useRef({});const busyIds=useRef({});const productsRef=useRef([]);const ordersRef=useRef([]);
   const [now,setNow]=useState(Date.now());const [openEvents,setOpenEvents]=useState({});const [selOver,setSelOver]=useState({});const [bulkRes,setBulkRes]=useState(null);const [bulkBusy,setBulkBusy]=useState(false);
   const [prepRes,setPrepRes]=useState(null);const [saveMarks,setSaveMarks]=useState({});const [histFor,setHistFor]=useState(null); // null = product list, "all" or a product id
   useEffect(()=>{setAdminTokenSource(getAdminIdToken);return()=>setAdminTokenSource(null);},[]);
@@ -417,7 +417,7 @@ function AdminDashboard({onLogout}) {
   useEffect(()=>{
     const unsubs=[];
     unsubs.push(subscribeProducts(prods=>{setProducts(prods);setLoaded(true);}));
-    unsubs.push(subscribeOrders(ords=>{setOrders(ords);}));
+    unsubs.push(subscribeOrders(ords=>{ordersRef.current=ords;setOrders(ords);}));
     unsubs.push(subscribePromos(prs=>{setPromos(prs);}));
     unsubs.push(subscribeCategories(cats=>{const m={};Object.entries(cats).forEach(([id,d])=>{m[id]=d.nameKo||d;});setCategories(m);setCatNames(Object.fromEntries(Object.entries(cats).map(([id,d])=>[id,d.nameEn||""])));}));
     return()=>unsubs.forEach(u=>u());
@@ -503,8 +503,10 @@ function AdminDashboard({onLogout}) {
     setAsk({title:"Venmo와 Zelle에서 입금이 없는 것을 확인하셨나요?",body:`선택한 ${list.length}건을 취소하고, 잡아 두었던 재고를 되돌립니다.`,ok:"확인, 취소하기",cancel:"그만두기",danger:true,onOk:()=>{bulkCancel(list);}});
   };
   const bulkCancel=async list=>{
-    setBulkBusy(true);const res={ok:[],fail:[]};
-    for(const o of list){if(busyIds.current[o._docId]){res.fail.push(`${o.orderNum} (다른 처리 중)`);continue;}busyIds.current[o._docId]=true;try{const r=await runOrder(o,"cancel");if(r.ok)res.ok.push(o.orderNum);else res.fail.push(`${o.orderNum} (${errKo(r.error)})`);}finally{delete busyIds.current[o._docId];}}
+    setBulkBusy(true);const res={ok:[],fail:[],dropped:[]};
+    for(const o of list){
+      // Checked right before each one: a customer may have announced the money since the question.
+      if(!stillOverdue(ordersRef.current,o,Date.now())){res.dropped.push(o.orderNum);continue;}if(busyIds.current[o._docId]){res.fail.push(`${o.orderNum} (다른 처리 중)`);continue;}busyIds.current[o._docId]=true;try{const r=await runOrder(o,"cancel");if(r.ok)res.ok.push(o.orderNum);else res.fail.push(`${o.orderNum} (${errKo(r.error)})`);}finally{delete busyIds.current[o._docId];}}
     setBulkBusy(false);setSelOver({});setBulkRes(res);
   };
   const copyLink=async o=>{const url=`${window.location.origin}/o/${o.token}`;try{await navigator.clipboard.writeText(url);noti("링크를 복사했어요 — 주문에 적힌 연락처로만 보내세요");}catch{window.prompt("아래 링크를 복사하세요 (주문에 적힌 연락처로만 보내세요)",url);}};
@@ -513,10 +515,15 @@ function AdminDashboard({onLogout}) {
     try{const r=await adminApi("order",{orderId:o._docId,orderAction:"reissueLink"});if(!r||!r.token){noti("링크 새로 만들기 실패 — 서버가 새 링크를 주지 않았습니다",true);return;}
       const url=`${window.location.origin}/o/${r.token}`;try{await navigator.clipboard.writeText(url);noti("새 링크를 만들어 복사했어요 — 예전 링크는 닫혔어요. 주문에 적힌 연락처로만 보내세요");}catch{window.prompt("새 링크입니다. 복사하세요 (예전 링크는 닫혔어요)",url);}
     }catch(e){noti(`링크 새로 만들기 실패 — 변경되지 않았습니다. ${errKo(e)}`,true);}finally{delete busyIds.current[o._docId];}};
-  const confirmCancel=o=>{const held=o.stockDeducted===true;setAsk({title:`${o.orderNum} 주문을 취소하시겠습니까?`,body:`${held?"잡아 두었던 재고가 되돌아갑니다.":o.stockDeducted===false?"이 주문은 재고를 잡고 있지 않아 재고는 그대로입니다.":"예전 주문이라 재고가 빠졌는지 기록이 없으면 취소되지 않을 수 있습니다."}`,ok:"주문 취소",cancel:"닫기",danger:true,onOk:()=>handleOrderAction(o,"cancel",`${o.orderNum} → 취소`)});};
+  // "Yes" on a single cancel question (order detail and clean-up panel).
+  const cancelAsked=asked=>{
+    if(!stillCancellable(ordersRef.current,asked)){noti(`${asked.orderNum}: 확인 창을 연 사이 주문이 바뀌어 취소하지 않았어요. 입금 알림이 왔는지 주문을 확인해 주세요.`,true);return;}
+    return handleOrderAction(ordersRef.current.find(x=>x._docId===asked._docId),"cancel",`${asked.orderNum} → 취소`);
+  };
+  const confirmCancel=o=>{const held=o.stockDeducted===true;setAsk({title:`${o.orderNum} 주문을 취소하시겠습니까?`,body:`${held?"잡아 두었던 재고가 되돌아갑니다.":o.stockDeducted===false?"이 주문은 재고를 잡고 있지 않아 재고는 그대로입니다.":"예전 주문이라 재고가 빠졌는지 기록이 없으면 취소되지 않을 수 있습니다."}`,ok:"주문 취소",cancel:"닫기",danger:true,onOk:()=>cancelAsked(o)});};
   // New order screens: they call the same server actions as before (handleOrderAction / runOrder); only the buttons and sheets are new.
   const approve=(o,direct)=>setAsk({title:direct?"입금을 직접 확인했나요?":"입금을 확인했나요?",body:"Venmo·Zelle 앱에서 아래 입금이 보이는지 확인해 주세요.",big:<><b style={{fontSize:20}}>{money(o.total)}</b><br/>{o.senderName?<>보낸 사람 <b>{o.senderName}</b>{o.paymentMethod?` (${PAY_NAME[o.paymentMethod]||o.paymentMethod})`:""}</>:"보낸 사람 이름이 없어요"}<br/><span style={{fontSize:12,color:C.tLight}}>{o.orderNum} · {o.customer?.name}</span></>,ok:"네, 승인",cancel:"아직이요",color:C.success,onOk:()=>handleOrderAction(o,"confirm",`${o.orderNum} → ${direct?"결제 확인":"결제 승인"}`)});
-  const askCancel=o=>{const held=o.stockDeducted===true;setAsk({title:"주문을 취소할까요?",body:`${o.orderNum} · ${o.customer?.name||""} · ${money(o.total)}. ${held?"잡아 두었던 재고가 되돌아갑니다.":o.stockDeducted===false?"이 주문은 재고를 잡고 있지 않아 재고는 그대로입니다.":"예전 주문이라 재고가 빠졌는지 기록이 없으면 취소되지 않을 수 있습니다."}${o.paymentStatus==="submitted"||o.paymentStatus==="confirmed"?" 이미 입금된 주문이면 환불은 따로 해 주셔야 해요.":""}`,ok:"주문 취소",cancel:"닫기",danger:true,onOk:()=>handleOrderAction(o,"cancel",`${o.orderNum} → 취소`)});};
+  const askCancel=o=>{const held=o.stockDeducted===true;setAsk({title:"주문을 취소할까요?",body:`${o.orderNum} · ${o.customer?.name||""} · ${money(o.total)}. ${held?"잡아 두었던 재고가 되돌아갑니다.":o.stockDeducted===false?"이 주문은 재고를 잡고 있지 않아 재고는 그대로입니다.":"예전 주문이라 재고가 빠졌는지 기록이 없으면 취소되지 않을 수 있습니다."}${o.paymentStatus==="submitted"||o.paymentStatus==="confirmed"?" 이미 입금된 주문이면 환불은 따로 해 주셔야 해요.":""}`,ok:"주문 취소",cancel:"닫기",danger:true,onOk:()=>cancelAsked(o)});};
   const nextAct=(o,nx)=>{if(nx.k==="pay")return approve(o);if(nx.k==="prep")return handleOrderAction(o,"prepare",`${o.orderNum} → 준비중`);if(nx.k==="pickdone")return handleOrderAction(o,"deliver",`${o.orderNum} → ${handWord(o)} 완료`);if(nx.k==="deliver")return handleOrderAction(o,"deliver",`${o.orderNum} → 배송완료`);};
   const reissueAsk=o=>setAsk({title:"링크를 새로 만들까요?",body:`${o.orderNum}: 예전 링크는 더 이상 열리지 않습니다. 손님에게 새 링크를 다시 보내야 해요.`,ok:"새로 만들기",color:C.primary,onOk:()=>reissueLink(o)});
   // Archive / delete / note / notice: each goes to the server; the order list refreshes by itself when the server has written the change.
@@ -573,9 +580,10 @@ function AdminDashboard({onLogout}) {
             {skipN+r.failed.length>0&&<div style={{fontSize:11,color:C.tLight,marginTop:10}}>건너뛴 주문과 저장 실패한 주문은 아무것도 변경되지 않았습니다.</div>}
           </div>;
         })()}
-        {bulkRes&&<div role={bulkRes.fail.length?"alert":"status"} style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:14,border:`1px solid ${C.border}`,borderLeft:`4px solid ${bulkRes.fail.length?C.danger:C.success}`}}>
+        {bulkRes&&<div role={bulkRes.fail.length||bulkRes.dropped.length?"alert":"status"} style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:14,border:`1px solid ${C.border}`,borderLeft:`4px solid ${bulkRes.fail.length?C.danger:C.success}`}}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10,marginBottom:8}}><div style={{fontWeight:700,fontSize:14}}>⏰ 입금 기한 지남 주문 취소 결과</div><button onClick={()=>setBulkRes(null)} aria-label="결과 닫기" style={{...BTNS,background:"transparent",color:C.tLight,border:`1px solid ${C.border}`,flexShrink:0}}>✕ 닫기</button></div>
           <div style={{fontSize:13,marginBottom:bulkRes.fail.length?8:0}}>✓ 취소하고 재고 되돌림 {bulkRes.ok.length}건{bulkRes.fail.length>0&&` · ⚠ 실패 ${bulkRes.fail.length}건`}</div>
+          {bulkRes.dropped.length>0&&<div style={{background:C.wLight,borderRadius:8,padding:"8px 12px",fontSize:13,lineHeight:1.6,marginTop:8,overflowWrap:"anywhere"}}>그 사이 주문이 바뀌어 취소하지 않은 주문 {bulkRes.dropped.length}건: <b>{bulkRes.dropped.join(", ")}</b><div style={{color:C.tLight}}>입금 알림이 왔는지 확인해 주세요.</div></div>}
           {bulkRes.fail.length>0&&<div style={{background:C.dLight,borderRadius:8,padding:"8px 12px",fontSize:12,lineHeight:1.7}}>{bulkRes.fail.map((f,i)=><div key={i}>{f}</div>)}<div style={{color:C.tLight,marginTop:4}}>실패한 주문은 변경되지 않았습니다.</div></div>}
         </div>}
         {prepRes&&<div role={prepRes.fail.length?"alert":"status"} style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:14,border:`1px solid ${C.border}`,borderLeft:`4px solid ${prepRes.fail.length?C.danger:C.success}`}}>

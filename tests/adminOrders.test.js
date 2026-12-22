@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { errKo, skipReasonKo, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, heldByOrders, ageText, toMs } from "../src/adminOrders.js";
+import { errKo, skipReasonKo, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, heldByOrders, ageText, toMs, stillOverdue, stillCancellable } from "../src/adminOrders.js";
 
 const NOW = 1_800_000_000_000;
 
@@ -84,4 +84,30 @@ test("the order card's hold notice shows only while the money has not been recei
   for (const status of ["confirmed", "preparing", "shipped", "delivered", "cancelled"]) assert.equal(isUnpaidHold({ status, stockDeducted: true }), false, status);
   assert.equal(isUnpaidHold({ status: "pending_payment", stockDeducted: false }), false);
   assert.equal(isUnpaidHold({ status: "pending_payment" }), false);
+});
+
+// The data can change while the confirm sheet is open: these look at the latest copy when "yes" is pressed.
+test("bulk cancel: an order stays a target only while its latest copy is still overdue", () => {
+  const o = { _docId: "a", status: "pending_payment", stockDeducted: true, payDeadline: NOW - 1 };
+  assert.equal(stillOverdue([o], o, NOW), true);
+  for (const change of [{ status: "payment_submitted" }, { status: "confirmed" }, { status: "cancelled", stockDeducted: false }, { payDeadline: NOW + 1000 }, { stockDeducted: false }])
+    assert.equal(stillOverdue([{ ...o, ...change }], o, NOW), false, JSON.stringify(change));
+  assert.equal(stillOverdue([], o, NOW), false); // deleted meanwhile
+});
+
+test("single cancel: stopped when money was announced after the sheet was opened", () => {
+  const asked = { _docId: "a", status: "pending_payment" };
+  assert.equal(stillCancellable([asked], asked), true);
+  for (const status of ["payment_submitted", "confirmed", "preparing", "shipped", "cancelled"])
+    assert.equal(stillCancellable([{ ...asked, status }], asked), false, status);
+  assert.equal(stillCancellable([], asked), false);
+});
+
+test("single cancel: an order the owner already saw as paid can still be cancelled", () => {
+  for (const status of ["payment_submitted", "confirmed", "preparing"]) {
+    const asked = { _docId: "a", status };
+    assert.equal(stillCancellable([asked], asked), true, status);
+  }
+  const asked = { _docId: "a", status: "payment_submitted" };
+  assert.equal(stillCancellable([{ ...asked, status: "confirmed" }], asked), true);
 });

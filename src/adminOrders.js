@@ -92,6 +92,15 @@ export const isPayLate = (o, now) => {
 };
 // The ones the clean-up panel can cancel: late, holding stock, with a deadline on the order.
 export const isOverdue = (o, now) => isPayLate(o, now) && o.stockDeducted === true && toMs(o.payDeadline) != null;
+// A confirm sheet stays open while orders keep changing, so "yes" looks at the latest copy again.
+const latestOf = (orders, o) => (orders || []).find(x => x._docId === o._docId);
+export const stillOverdue = (orders, o, now) => isOverdue(latestOf(orders, o), now);
+// One order: stop when it was unpaid at the question and no longer is (the customer announced the money meanwhile).
+// An order that was already paid when the owner asked can still be cancelled.
+export const stillCancellable = (orders, asked) => {
+  const cur = latestOf(orders, asked);
+  return !!cur && (asked.status !== "pending_payment" || cur.status === "pending_payment");
+};
 // Active but not known to hold stock: the owner decides (old orders have no stockDeducted at all).
 export const needsCleanup = o => isActive(o) && o.stockDeducted !== true;
 export const cleanupKind = o => (o.stockDeducted === false ? "no" : "unknown");
