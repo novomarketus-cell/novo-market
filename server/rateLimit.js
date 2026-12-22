@@ -8,6 +8,8 @@ export const LIMITS = {
   orderPerIp: 10,     // creates per IP per hour
   orderPerEmail: 5,   // successful creates per email per hour
   promoPerIp: 30,     // promo lookups per IP per hour
+  noticePerDay: 80,   // customer notice mails per 24 hours, all orders together (the free Resend plan allows 100 a day)
+  testMailPerDay: 5,  // test mails to the shop's own address per 24 hours
 };
 
 const docId = key => createHash("sha256").update(String(key)).digest("hex");

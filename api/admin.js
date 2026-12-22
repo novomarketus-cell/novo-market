@@ -4,9 +4,15 @@
 //   order     { orderId, orderAction, payload? } -> {} (reissueLink: { token })
 //   stock     { productId, variant?, delta }     -> { stock }
 //   tracking  { rows: [{ orderNum, trackingNum }] } -> { matched, skipped }
+//   note      { orderId, note }                  -> {}   (private note, up to 500 characters; empty removes it)
+//   notice    { orderId, kind: pay|ship, method: email|copy, body? } -> { sent: true, at } (email) | { at } (copy)
+//   archive   { orderId, archived: boolean }     -> {}
+//   deleteOrder { orderId }                      -> {}   (cancelled orders with no payment trace only)
+//   testMail  {}                                 -> { sent: true }  (always to the shop's own address)
 import { getDb as defaultGetDb, getAdminAuth as defaultGetAuth } from "../server/firebaseAdmin.js";
 import { vercelHandler, reply, errorBody } from "../server/http.js";
-import { adminAction, adjustStock, applyTracking } from "../server/store.js";
+import { adminAction, adjustStock, applyTracking, setAdminNote, archiveOrder, deleteOrder, sendNotice, sendTestMail } from "../server/store.js";
+import { defaultMailer } from "../server/notices.js";
 
 // Token problems that mean "sign in again" (401). Anything else is re-thrown.
 const BAD_TOKEN = new Set([
@@ -19,7 +25,7 @@ const bearer = headers => {
   return m ? m[1] : null;
 };
 
-export const createAdminHandler = ({ getDb, getAuth }) => async ({ body, headers, now }) => {
+export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer }) => async ({ body, headers, now }) => {
   const idToken = bearer(headers);
   if (!idToken) return { status: 401, body: errorBody("unauthorized") };
   const auth = getAuth(); // NOT_CONFIGURED surfaces here, before the token is judged
@@ -48,6 +54,27 @@ export const createAdminHandler = ({ getDb, getAuth }) => async ({ body, headers
     case "tracking": {
       const r = await applyTracking(db, body.rows, now);
       return r.ok ? { status: 200, body: { matched: r.matched, skipped: r.skipped } } : reply(r);
+    }
+    case "note": {
+      const r = await setAdminNote(db, body.orderId, body.note);
+      return r.ok ? { status: 200, body: {} } : reply(r);
+    }
+    case "notice": {
+      const r = await sendNotice(db, mail, { orderId: body.orderId, kind: body.kind, method: body.method, body: body.body }, now);
+      if (!r.ok) return reply(r);
+      return { status: 200, body: { ...(body.method === "email" ? { sent: true } : {}), at: r.at, ...(r.recorded === false ? { recorded: false } : {}) } };
+    }
+    case "archive": {
+      const r = await archiveOrder(db, body.orderId, body.archived, now);
+      return r.ok ? { status: 200, body: {} } : reply(r);
+    }
+    case "deleteOrder": {
+      const r = await deleteOrder(db, body.orderId, now);
+      return r.ok ? { status: 200, body: {} } : reply(r);
+    }
+    case "testMail": {
+      const r = await sendTestMail(db, mail, now);
+      return r.ok ? { status: 200, body: { sent: true } } : reply(r);
     }
     default:
       return { status: 400, body: errorBody("bad_action") };

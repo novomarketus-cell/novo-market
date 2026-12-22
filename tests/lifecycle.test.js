@@ -673,3 +673,40 @@ test("the customer view never carries addr2", () => {
   const v = publicView(create({ addr2: "apt 204" }).order, now);
   assert.ok(!JSON.stringify(v).includes("APT 204"));
 });
+
+// ---------- owner-only fields never reach a customer ----------
+
+const OWNER_FIELDS = { adminNote: "NOTE-SECRET-door-code", notices: [{ kind: "pay", method: "email", at: now }], archived: true, archivedAt: now };
+const PUBLIC_KEYS = [
+  "orderNum", "code", "status", "expired", "lang", "items", "subtotal", "discount", "shipping", "shipRate", "total", "promo",
+  "deliveryMethod", "city", "state", "phoneLast4", "firstName", "payDeadline", "createdAt", "trackingNum", "paymentMethod",
+  "showPayInfo", "canPay", "canEdit", "canCancel",
+].sort();
+
+test("customer order view never carries adminNote/notices/archived/archivedAt", () => {
+  for (const status of STATUSES) {
+    const o = order({ status, ...OWNER_FIELDS });
+    const v = publicView(o, now);
+    for (const k of Object.keys(OWNER_FIELDS)) assert.ok(!(k in v), `${status}: ${k} in the view`);
+    const text = JSON.stringify(v);
+    assert.ok(!text.includes("NOTE-SECRET"), `${status}: note text in the view`);
+    assert.ok(!/notices|archived|adminNote/.test(text), `${status}: owner field name in the view`);
+  }
+});
+
+test("customer order view has exactly the whitelisted keys, so a new order field stays private until someone lists it", () => {
+  const withExtra = order({ ...OWNER_FIELDS, somethingNew: "x", internalFlag: true });
+  assert.deepEqual(Object.keys(publicView(withExtra, now)).sort(), PUBLIC_KEYS);
+  assert.deepEqual(Object.keys(publicView(order(), now)).sort(), PUBLIC_KEYS);
+});
+
+test("customer actions keep the owner fields out of their results too", () => {
+  const o = order({ status: "pending_payment", ...OWNER_FIELDS });
+  for (const [action, payload] of [["paid", { paymentMethod: "venmo", senderName: "Sender" }], ["cancel", {}]]) {
+    const r = planCustomer(o, action, payload, products(), now);
+    assert.equal(r.ok, true, action);
+    const v = publicView({ ...o, ...r.patch }, now);
+    assert.ok(!/notices|archived|adminNote|NOTE-SECRET/.test(JSON.stringify(v)), action);
+    for (const k of Object.keys(OWNER_FIELDS)) assert.ok(!(k in r.patch), `${action} patch must not write ${k}`);
+  }
+});
