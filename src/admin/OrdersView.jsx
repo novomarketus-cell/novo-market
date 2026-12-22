@@ -5,6 +5,8 @@ import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, can
 import { toMs, ageText, errKo } from "../adminOrders";
 import { AutoMailPill, AutoMailRows, MailOption } from "./AutoMail";
 import { MethodPicker } from "./MethodPicker";
+import { RefundSection } from "./Refunds";
+import { refundableLeft } from "../refunds";
 import { fulfillMethodOf, originalMethod } from "../fulfill";
 
 const card = { background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14 };
@@ -84,6 +86,7 @@ function OrderDetail({ o, now, a, moreOpen, setMoreOpen, logOpen, setLogOpen }) 
     </div>}
     <MethodPicker o={o} a={a} />
     <AutoMailRows o={o} now={now} />
+    <RefundSection o={o} now={now} a={a} />
     <div>
       <div style={lbl}>연락처 · 배송</div>
       {fmtOrderAt(o.createdAt, now) && <KV icon="🕒">주문 {fmtOrderAt(o.createdAt, now)}</KV>}
@@ -142,7 +145,7 @@ function OrderCard({ o, now, a, open, onToggle, selMode, picked, onPick }) {
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 3, fontSize: 12, color: C.tLight }}>
           <span>{o.orderNum}</span><span>{methodIcon(o)}</span><Pill status={o.status} />{late && <LatePill>입금 기한 지남</LatePill>}{sLate && <LatePill>발송 지연</LatePill>}{hasAnyNotice(o) && <Pill bg="#E8F0EB" fg="#1E7D46">✉️ 안내 보냄</Pill>}{o.archived && <Pill bg="#EEF0F3" fg="#6B7587">보관</Pill>}
           <AutoMailPill o={o} now={now} />
-          {o.paymentStatus === "refund_needed" && <LatePill>환불 필요</LatePill>}
+          {o.paymentStatus === "refund_needed" && refundableLeft(o) > 0 && <LatePill>환불 필요</LatePill>}
         </div>
         {fmtOrderAt(o.createdAt, now) && <div style={{ marginTop: 2, fontSize: 12, color: C.tLight }}>{fmtOrderAt(o.createdAt, now)}</div>}
       </div>

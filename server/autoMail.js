@@ -1,4 +1,4 @@
-// The automatic customer mails (order, receipt, shipped, payment not found, method changed): claim, send, record.
+// The automatic customer mails (order, receipt, shipped, payment not found, method changed, refund): claim, send, record.
 // Every call happens after the order change is committed, outside its transaction. The record on the order,
 // autoMail.<type> = { state: "sending" | "sent" | "failed" | "limit", at, reason?, for? }, is claimed as "sending"
 // before the mail goes out so that two requests send one mail. It never holds the text or an address, and writing
@@ -8,13 +8,15 @@ import { autoMailContent, sampleOrder } from "./mailTemplates.js";
 import { validEmail } from "./notices.js";
 import { safeId } from "./store.js";
 import { ratesInTx, LIMITS, ALL_MAIL_KEY } from "./rateLimit.js";
-import { AUTO_TYPES, MARKS, autoMailFits, autoMailState } from "../src/autoMailRules.js";
+import { AUTO_TYPES, MARKS, autoMailFits, autoMailState, recordKey } from "../src/autoMailRules.js";
+import { cleanRefund } from "./refunds.js";
 import { METHODS } from "../src/fulfill.js";
 
 export const AUTO_TIMEOUT_MS = 4000;  // one automatic mail
 export const BATCH_BUDGET_MS = 6000;  // all shipping mails of one tracking upload
 const REQUEST_MS = 10000;             // no new mail is started this long after the request began (the function has 15 s)
 const DAY_MS = 86400000;
+const isType = type => AUTO_TYPES.includes(type) || type === "refund";
 const SETTINGS = "settings/mail";
 
 const fail = (code, detail) => (detail === undefined ? { ok: false, code } : { ok: false, code, detail });
@@ -31,6 +33,16 @@ export const setMailSettings = async (db, on, now) => {
   return { ok: true, enabled: on };
 };
 
+// The refund mail as it would read for this order, before anything is recorded.
+export const previewRefund = async (db, { orderId, ...fields } = {}, now) => {
+  if (!safeId(orderId)) return fail("not_found");
+  const c = cleanRefund(fields);
+  if (!c.ok) return c;
+  const snap = await db.doc(`orders/${orderId}`).get();
+  if (!snap.exists) return fail("not_found");
+  return { ok: true, ...autoMailContent("refund", snap.data(), { ...c.fields, at: now }) };
+};
+
 export const previewMail = ({ type, lang, method = "delivery", now }) => {
   if (!AUTO_TYPES.includes(type)) return fail("bad_input", { field: "type" });
   if (!["ko", "en"].includes(lang)) return fail("bad_input", { field: "lang" });
@@ -44,25 +56,25 @@ const rateKeys = (type, email, manual) => [
     ? [["mail:order:day", LIMITS.orderMailPerDay], [`mail:order:to:${email.toLowerCase()}`, LIMITS.orderMailPerTo]]
     : []),
   // The same cap per address for the repeatable mails, each on its own counter so that order mails do not use it up.
-  ...(MARKS[type] && !manual ? [[`mail:${type}:to:${email.toLowerCase()}`, LIMITS.orderMailPerTo]] : []),
+  ...((MARKS[type] || type === "refund") && !manual ? [[`mail:${type}:to:${email.toLowerCase()}`, LIMITS.orderMailPerTo]] : []),
 ];
 
 // Decides in one transaction whether this mail goes out now, and marks it "sending" if so.
-const claim = (db, ref, mail, { type, manual, outOfTime }, now) => db.runTransaction(async tx => {
+const claim = (db, ref, mail, { type, refundId, manual, outOfTime }, now) => db.runTransaction(async tx => {
   const snap = await tx.get(ref);
   if (!snap.exists) return fail("not_found");
   const data = snap.data();
   const order = { ...data, payDeadline: millis(data.payDeadline) };
-  if (!autoMailFits(order, type)) return fail("bad_transition");
+  if (!autoMailFits(order, type, refundId)) return fail("bad_transition");
   if (!validEmail(order.email)) return fail("no_email");
-  const state = autoMailState(order, type, now);
+  const state = autoMailState(order, type, now, refundId);
   if (state === "sent") return fail("already_sent");
   if (state === "sending") return fail("in_progress");
   // Anyone can repeat a "create" request: the order mail is tried automatically only once.
   if (!manual && type === "order" && order.autoMail?.order) return fail("already_tried");
   // Which not-found (or method change) this record is for: one mail each, and the next time it goes out again.
   const mark = MARKS[type] ? { for: order[MARKS[type]] } : {};
-  const write = record => tx.update(ref, { [`autoMail.${type}`]: { ...record, ...mark } });
+  const write = record => tx.update(ref, { [`autoMail.${recordKey(type, refundId)}`]: { ...record, ...mark } });
   const refuse = (code, record) => { write(record); return fail(code); };
   if (outOfTime) return refuse("out_of_time", { state: "failed", at: now, reason: "time" });
   if (!mail.ready()) return manual ? fail("email_not_configured") : refuse("email_not_configured", { state: "failed", at: now, reason: "not_configured" });
@@ -83,14 +95,14 @@ const within = (promise, ms) => {
 const reasonOf = r => (r.code === "email_not_configured" ? "not_configured"
   : r.detail?.timeout ? "timeout" : r.detail?.status ? `http_${r.detail.status}` : "no_answer");
 
-const send = async (db, mail, { orderId, type, manual = false, outOfTime = false, timeoutMs }, now) => {
+const send = async (db, mail, { orderId, type, refundId, manual = false, outOfTime = false, timeoutMs }, now) => {
   if (!safeId(orderId)) return fail("not_found");
   const ref = db.doc(`orders/${orderId}`);
-  const claimed = await claim(db, ref, mail, { type, manual, outOfTime }, now);
+  const claimed = await claim(db, ref, mail, { type, refundId, manual, outOfTime }, now);
   if (!claimed.ok) return claimed;
   let sent;
   try {
-    const { subject, text } = autoMailContent(type, claimed.order);
+    const { subject, text } = autoMailContent(type, claimed.order, claimed.order.refunds?.find(r => r.id === refundId));
     const message = { to: claimed.order.email, subject, text, ...(timeoutMs ? { timeoutMs } : {}) };
     sent = await (timeoutMs ? within(mail.send(message), timeoutMs) : mail.send(message));
   } catch {
@@ -99,20 +111,20 @@ const send = async (db, mail, { orderId, type, manual = false, outOfTime = false
   const record = sent.ok ? { state: "sent", at: now } : { state: "failed", at: now, reason: reasonOf(sent) };
   // If this write fails the record stays "sending", which reads as "not sent" after two minutes.
   let recorded = true;
-  try { await ref.update({ [`autoMail.${type}`]: { ...record, ...claimed.mark } }); } catch (e) { recorded = false; logError(e); }
+  try { await ref.update({ [`autoMail.${recordKey(type, refundId)}`]: { ...record, ...claimed.mark } }); } catch (e) { recorded = false; logError(e); }
   return sent.ok ? { ok: true, ...(recorded ? {} : { recorded: false }) } : fail(sent.code, sent.detail);
 };
 
 // The owner's "send again": not held back by the switch or the order-mail limits, only by the day's total.
-export const resendMail = async (db, mail, { orderId, type } = {}, now) => {
-  if (!AUTO_TYPES.includes(type)) return fail("bad_input", { field: "type" });
-  return send(db, mail, { orderId, type, manual: true }, now);
+export const resendMail = async (db, mail, { orderId, type, refundId } = {}, now) => {
+  if (!isType(type) || (type === "refund" && typeof refundId !== "string")) return fail("bad_input", { field: "type" });
+  return send(db, mail, { orderId, type, refundId, manual: true }, now);
 };
 
 // One automatic mail; true if it went out. Never throws: the order change it follows has already happened.
-export const autoSend = async (db, mail, { orderId, type }, now, { timeoutMs = AUTO_TIMEOUT_MS } = {}) => {
+export const autoSend = async (db, mail, { orderId, type, refundId }, now, { timeoutMs = AUTO_TIMEOUT_MS } = {}) => {
   try {
-    if (await enabled(db)) return (await send(db, mail, { orderId, type, timeoutMs }, now)).ok;
+    if (await enabled(db)) return (await send(db, mail, { orderId, type, refundId, timeoutMs }, now)).ok;
   } catch (e) { logError(e); }
   return false;
 };

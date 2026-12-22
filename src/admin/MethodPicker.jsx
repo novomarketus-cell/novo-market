@@ -4,6 +4,8 @@ import React from "react";
 import { C, GHOST44 } from "./theme";
 import { MailOption } from "./AutoMail";
 import { METHODS, originalMethod, fulfillMethodOf, methodChanged, canChangeMethod, missingFor } from "../fulfill";
+import { shippingRefundSuggestion } from "../refunds";
+import { money } from "./adminLogic";
 
 export const METHOD_KO = { delivery: "택배", irvine: "직접 배달", buena_park: "픽업" };
 const TO_KO = { delivery: "택배로", irvine: "직접 배달로", buena_park: "픽업으로" };
@@ -19,16 +21,21 @@ export function MethodPicker({ o, a }) {
 
   const ask = to => {
     const opt = { sendMail: true };
+    const back = shippingRefundSuggestion({ ...o, fulfillMethod: to }); // paid shipping that is not used now
     a.ask({
       title: `${TO_KO[to]} 바꿀까요?`,
       body: MONEY_NOTE,
       big: <>
         <div style={{ marginBottom: 6 }}>{o.orderNum} · {METHOD_KO[current]} → <b>{METHOD_KO[to]}</b></div>
+        {back > 0 && <div style={{ fontSize: 13, marginBottom: 6 }}>바꾼 뒤 배송비 {money(back)} 환불 기록 창이 열려요 (건너뛸 수 있어요).</div>}
         <MailOption order={o} opt={opt} label="손님에게 이메일로 알리기" />
       </>,
       ok: "네, 바꾸기",
       color: C.primary,
-      onOk: () => a.act(o, "setMethod", `${o.orderNum} → 받는 방법: ${METHOD_KO[to]}`, { method: to, sendMail: opt.sendMail }),
+      onOk: async () => {
+        const done = await a.act(o, "setMethod", `${o.orderNum} → 받는 방법: ${METHOD_KO[to]}`, { method: to, sendMail: opt.sendMail });
+        if (done && back > 0) a.openRefund(o, { amount: back, reason: "shipping", skip: "건너뛰기" });
+      },
     });
   };
   const blocked = can ? METHODS.filter(m => m !== current && missingFor(o, m).length) : [];

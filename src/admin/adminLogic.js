@@ -2,6 +2,7 @@
 // No React, no Firebase: everything takes plain order / product objects. America/Los_Angeles is the shop's clock.
 import { toMs } from "../adminOrders.js";
 import { fulfillMethodOf } from "../fulfill.js";
+import { allRefunds, refundedTotal } from "../refunds.js";
 
 const TZ = "America/Los_Angeles";
 const HOUR = 3600000;
@@ -26,24 +27,25 @@ export function fmtOrderAt(createdAt, now) {
 }
 
 // Sales for the small cards on the today screen. Same rule as before (not cancelled, not unpaid), but by the shop's own calendar day.
-// week = today and the six days before it.
+// week = today and the six days before it. Money sent back is taken off in the day of the order it belongs to;
+// *Refund says how much. A cancelled order is out of the sales altogether, so its refunds are not taken off again.
 export function salesSummary(orders, now) {
   const today = laDay(now), weekFrom = laDay(now - 6 * 24 * HOUR), month = today.slice(0, 7);
-  let todayOrders = 0, todayRev = 0, weekOrders = 0, weekRev = 0, monthOrders = 0, monthRev = 0;
+  let todayOrders = 0, todayRev = 0, weekOrders = 0, weekRev = 0, monthOrders = 0, monthRev = 0, todayRefund = 0, weekRefund = 0, monthRefund = 0;
   for (const o of orders || []) {
     if (!o || o.status === "cancelled") continue;
     const ms = toMs(o.createdAt);
     if (ms == null) continue;
-    const day = laDay(ms), total = Number(o.total) || 0;
+    const day = laDay(ms), back = refundedTotal(o), total = (Number(o.total) || 0) - back;
     if (day === today) todayOrders++;
     if (day >= weekFrom && day <= today) weekOrders++;
     if (day.slice(0, 7) === month && day <= today) monthOrders++;
     if (o.status === "pending_payment") continue;
-    if (day === today) todayRev += total;
-    if (day >= weekFrom && day <= today) weekRev += total;
-    if (day.slice(0, 7) === month && day <= today) monthRev += total;
+    if (day === today) { todayRev += total; todayRefund += back; }
+    if (day >= weekFrom && day <= today) { weekRev += total; weekRefund += back; }
+    if (day.slice(0, 7) === month && day <= today) { monthRev += total; monthRefund += back; }
   }
-  return { todayOrders, todayRev, weekOrders, weekRev, monthOrders, monthRev };
+  return { todayOrders, todayRev, weekOrders, weekRev, monthOrders, monthRev, todayRefund, weekRefund, monthRefund };
 }
 
 // "ship" = parcel (delivery); everything else is handed over in person (Buena Park pickup, Irvine drop-off).
@@ -217,7 +219,7 @@ export const noticeLine = (n, now) => `${NOTICE_NAME[n.kind]} 보냄 · ${fmtOrd
 // Archiving is only for finished orders (delivered / cancelled). Taking one out of the archive works in any state.
 export const canArchive = o => !!o && !o.archived && (o.status === "delivered" || o.status === "cancelled");
 // Delete only an order that was cancelled before any payment (paymentStatus "unpaid", no sender name). Old orders without paymentStatus stay archive-only. The server checks it again.
-export const canDeleteOrder = o => !!o && o.status === "cancelled" && o.paymentStatus === "unpaid" && !o.senderName;
+export const canDeleteOrder = o => !!o && o.status === "cancelled" && o.paymentStatus === "unpaid" && !o.senderName && !allRefunds(o).length;
 export const noteOf = o => String((o && o.adminNote) || "");
 export const NOTE_MAX = 500;
 

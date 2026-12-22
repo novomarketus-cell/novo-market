@@ -1,9 +1,10 @@
-// The plain-text words of the automatic customer mails (order, receipt, shipped, payment not found, method changed), Korean or English.
+// The plain-text words of the automatic customer mails (order, receipt, shipped, payment not found, method changed, refund), Korean or English.
 // The order mail can be caused by anyone, to any address: nothing a customer typed freely goes into any of them
 // (no name, address, sender name, Instagram ID, coupon code). Item names come from the product documents
 // (computeTotals), the order number and link from the server. Pure: no Firebase, no network.
 import { trackUrl } from "../src/autoMailRules.js";
 import { originalMethod, fulfillMethodOf } from "../src/fulfill.js";
+import { METHOD_LABEL, reasonText } from "../src/refunds.js";
 
 const SITE = "https://www.novomarket.us"; // never the request's Host header
 // Same values as the order page (src/order-view.jsx) and the customer page's bpAddr / bpHours.
@@ -25,6 +26,11 @@ const pacificTime = (ms, en) => {
   return en
     ? `${p.weekday}, ${MONTHS[Number(p.month) - 1]} ${p.day}, ${clock} ${h < 12 ? "AM" : "PM"} PT`
     : `${p.month}월 ${p.day}일(${KO_DOW[p.weekday]}) ${h < 12 ? "오전" : "오후"} ${clock} PT`;
+};
+
+const dayOnly = (ms, en) => {
+  const p = Object.fromEntries(partsFmt.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  return en ? `${MONTHS[Number(p.month) - 1]} ${p.day}` : `${p.month}월 ${p.day}일`;
 };
 
 const itemLines = o => (Array.isArray(o.items) ? o.items : [])
@@ -111,6 +117,20 @@ const BUILD = {
       ],
     };
   },
+  // Money the owner sent back by hand. The reason may be the owner's own words (never the customer's).
+  refund: (o, en, id, r) => ({
+    subject: en ? `[NOVO MARKET] Refund for order ${id}` : `[NOVO MARKET] 주문 ${id} 환불 안내`,
+    blocks: [
+      [en ? "We sent you a refund." : "환불해 드렸어요.", `${en ? "Order number" : "주문번호"}: ${id}`],
+      [
+        `${en ? "Amount" : "환불 금액"}: ${money(r.amount)}`,
+        `${en ? "Sent by" : "방법"}: ${METHOD_LABEL[r.method]}`,
+        `${en ? "Reason" : "이유"}: ${oneLine(reasonText(r, o.lang))}`,
+        `${en ? "Date" : "날짜"}: ${dayOnly(r.at, en)}`,
+      ],
+      [linkLine(o, en)],
+    ],
+  }),
   // The owner did not find the payment. Worded so that nobody is blamed, and so that nobody pays twice.
   notFound: (o, en, id) => ({
     subject: en ? `[NOVO MARKET] Checking your payment for order ${id}` : `[NOVO MARKET] 주문 ${id} 입금 확인 부탁드려요`,
@@ -138,10 +158,10 @@ const BUILD = {
   }),
 };
 
-// order: a plain order (times in ms). -> { subject, text }
-export const autoMailContent = (type, order) => {
+// order: a plain order (times in ms); refund: the record a "refund" mail is about. -> { subject, text }
+export const autoMailContent = (type, order, refund) => {
   const en = order.lang === "en";
-  const { subject, blocks } = BUILD[type](order, en, oneLine(order.orderNum));
+  const { subject, blocks } = BUILD[type](order, en, oneLine(order.orderNum), refund);
   const text = [...blocks, signOff(en)]
     .map(lines => lines.filter(Boolean).join("\n"))
     .filter(Boolean)

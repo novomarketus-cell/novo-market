@@ -4,6 +4,8 @@
 // the admin screens read updatedAt as "when payment was confirmed / when I Paid was pressed".
 // Nothing here may ever reach a customer: publicView in ./lifecycle.js is a whitelist and does not list these fields.
 
+import { allRefunds } from "../src/refunds.js";
+
 export const MAX_NOTE = 500;
 export const MAX_NOTICES = 50;
 export const NOTICE_KINDS = ["pay", "ship"];
@@ -47,6 +49,7 @@ export const planNotice = (order, kind, method, now) => {
 // A cancelled order with no payment trace at all: still unpaid, no sender or payment method ever entered,
 // no stock held, and an order history without a "paid", "confirm", ... event. eventTypes: the types of its events.
 export const planDelete = (order, eventTypes) => {
+  if (allRefunds(order).length) return fail("not_deletable"); // a money record, cancelled ones too
   if (order.status !== "cancelled") return fail("not_deletable");
   if (order.paymentStatus !== "unpaid") return fail("not_deletable");
   if (order.senderName || order.paymentMethod || order.stockDeducted === true) return fail("not_deletable");

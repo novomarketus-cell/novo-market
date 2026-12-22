@@ -10,6 +10,7 @@ import { randomBytes, randomInt as cryptoRandomInt } from "node:crypto";
 import { Timestamp, FieldValue } from "firebase-admin/firestore";
 import { cleanInput, planCreate, planCustomer, planAdmin, publicView, phoneDigitsOf, promoUsable, eventOf } from "./lifecycle.js";
 import { planNote, planArchive, planNotice, planDelete, noticeFits } from "./orderMeta.js";
+import { planRefund, planRefundCancel } from "./refunds.js";
 import { noticeSubject, cleanBody, validEmail, testMailText, TEST_MAIL_TO } from "./notices.js";
 import { makeCode, randomBody } from "./orderCode.js";
 import { hitRate, hitRates, rateInTx, HOUR, LIMITS, ALL_MAIL_KEY } from "./rateLimit.js";
@@ -342,6 +343,26 @@ export const deleteOrder = (db, orderId, now) => onOrder(db, orderId, async (ord
   if (typeof order.code === "string" && safeId(order.code)) tx.delete(db.doc(`orderCodes/${order.code}`));
   tx.delete(ref);
   tx.set(db.collection("deletedOrders").doc(), { orderNum: order.orderNum ?? null, status: order.status, at: Timestamp.fromMillis(now) });
+  return { ok: true };
+});
+
+// A refund record (or its cancelling) and its history event, in one transaction. Nothing else on the order changes.
+const writeRefund = (tx, ref, plan) => {
+  if (plan.patch) tx.update(ref, plan.patch);
+  for (const ev of plan.events || []) tx.set(ref.collection("events").doc(), rowToStore(ev));
+};
+
+export const addRefund = (db, orderId, payload, now) => onOrder(db, orderId, (order, ref, tx) => {
+  const r = planRefund(order, payload, now);
+  if (!r.ok) return r;
+  writeRefund(tx, ref, r);
+  return { ok: true, refundId: r.refund.id, ...(r.duplicate ? { duplicate: true } : {}) };
+});
+
+export const cancelRefund = (db, orderId, refundId, now) => onOrder(db, orderId, (order, ref, tx) => {
+  const r = planRefundCancel(order, refundId, now);
+  if (!r.ok) return r;
+  writeRefund(tx, ref, r);
   return { ok: true };
 });
 

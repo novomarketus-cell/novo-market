@@ -17,16 +17,20 @@
 //   mailSettings    {}                           -> { enabled, ready }
 //   setMailSettings { enabled: boolean }         -> { enabled }
 //   mailPreview     { type: order|receipt|shipped|notFound|methodChanged, lang: ko|en, method? } -> { subject, text }  (a made-up order)
-//   resendMail      { orderId, type }            -> { sent: true, at }
+//   resendMail      { orderId, type, refundId? } -> { sent: true, at }   (type "refund" needs refundId)
+//   refund          { orderId, requestId, amount, method: venmo|zelle, reason: shipping|soldout|cancel|other, note?, sendMail? }
+//                                                -> { refundId }   (a record only: the owner sends the money by hand; mails unless sendMail is false)
+//   refundCancel    { orderId, refundId }        -> {}   (never mails)
+//   refundPreview   { orderId, amount, method, reason, note? } -> { subject, text }
 // confirm / revive (receipt), notFound and setMethod { method } (both unless payload.sendMail is false), ship and tracking (shipping mail) also send the automatic mail after the change is
 // saved. A mail that fails never changes their answer; it is recorded on the order (../server/autoMail.js).
 import { getDb as defaultGetDb, getAdminAuth as defaultGetAuth } from "../server/firebaseAdmin.js";
 import { vercelHandler, reply, errorBody, bearer } from "../server/http.js";
 import { readSiteOpen, setSiteOpen } from "../server/siteState.js";
-import { adminAction, adjustStock, applyTracking, setAdminNote, archiveOrder, deleteOrder, sendNotice, sendTestMail } from "../server/store.js";
+import { adminAction, adjustStock, applyTracking, setAdminNote, archiveOrder, deleteOrder, sendNotice, sendTestMail, addRefund, cancelRefund } from "../server/store.js";
 import { defaultMailer } from "../server/notices.js";
 import { saveProduct, listProductChanges, revertProductChange } from "../server/productHistory.js";
-import { autoSend, autoSendBatch, resendMail, getMailSettings, setMailSettings, previewMail } from "../server/autoMail.js";
+import { autoSend, autoSendBatch, resendMail, getMailSettings, setMailSettings, previewMail, previewRefund } from "../server/autoMail.js";
 
 // Token problems that mean "sign in again" (401). Anything else is re-thrown.
 const BAD_TOKEN = new Set([
@@ -116,6 +120,20 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer, mailT
       const r = await revertProductChange(db, body.changeId, now, by);
       return r.ok ? { status: 200, body: {} } : reply(r);
     }
+    case "refund": {
+      const r = await addRefund(db, body.orderId, body, now);
+      if (!r.ok) return reply(r);
+      if (body.sendMail !== false && !r.duplicate) await autoSend(db, mail, { orderId: body.orderId, type: "refund", refundId: r.refundId }, now, mailTiming);
+      return { status: 200, body: { refundId: r.refundId } };
+    }
+    case "refundCancel": {
+      const r = await cancelRefund(db, body.orderId, body.refundId, now);
+      return r.ok ? { status: 200, body: {} } : reply(r);
+    }
+    case "refundPreview": {
+      const r = await previewRefund(db, { orderId: body.orderId, amount: body.amount, method: body.method, reason: body.reason, note: body.note }, now);
+      return r.ok ? { status: 200, body: { subject: r.subject, text: r.text } } : reply(r);
+    }
     case "mailSettings":
       return { status: 200, body: await getMailSettings(db, mail) };
     case "setMailSettings": {
@@ -127,7 +145,7 @@ export const createAdminHandler = ({ getDb, getAuth, mail = defaultMailer, mailT
       return r.ok ? { status: 200, body: { subject: r.subject, text: r.text } } : reply(r);
     }
     case "resendMail": {
-      const r = await resendMail(db, mail, { orderId: body.orderId, type: body.type }, now);
+      const r = await resendMail(db, mail, { orderId: body.orderId, type: body.type, refundId: body.refundId }, now);
       if (!r.ok) return reply(r);
       return { status: 200, body: { sent: true, at: now, ...(r.recorded === false ? { recorded: false } : {}) } };
     }

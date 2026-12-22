@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { fulfillMethodOf } from "./fulfill";
 import { METHOD_KO } from "./admin/MethodPicker";
+import { RefundSheet } from "./admin/Refunds";
+import { METHOD_LABEL } from "./refunds";
 import {
   subscribeProducts, subscribeOrders, subscribePromos, subscribeCategories,
   addProduct, updateProduct, deleteProduct, reorderProducts,
@@ -301,7 +303,7 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
   );
 }
 
-const EVENT_KO = { create: "주문 접수", paid: "손님이 송금했다고 알림", edit: "손님이 주문 수정", cancel: "취소", confirm: "결제 확인", notFound: "입금 못 찾음", revert: "되돌리기", prepare: "준비 시작", ship: "발송", deliver: "배송 완료", setTracking: "송장 번호 저장", revive: "주문 되살리기", hold: "재고 잡기", markHeld: "재고 이미 빠져 있음으로 표시", markNotHeld: "재고 안 빠짐으로 표시", reissueLink: "링크 새로 만듦", migrate: "예전 주문 정리", notice: "손님 안내 보냄", setMethod: "받는 방법 바꿈" };
+const EVENT_KO = { create: "주문 접수", paid: "손님이 송금했다고 알림", edit: "손님이 주문 수정", cancel: "취소", confirm: "결제 확인", notFound: "입금 못 찾음", revert: "되돌리기", prepare: "준비 시작", ship: "발송", deliver: "배송 완료", setTracking: "송장 번호 저장", revive: "주문 되살리기", hold: "재고 잡기", markHeld: "재고 이미 빠져 있음으로 표시", markNotHeld: "재고 안 빠짐으로 표시", reissueLink: "링크 새로 만듦", migrate: "예전 주문 정리", notice: "손님 안내 보냄", setMethod: "받는 방법 바꿈", refund: "환불 기록", refundCancel: "환불 기록 취소" };
 const ACTOR_KO = { customer: "손님", admin: "사장님", system: "시스템" };
 // 주문 기록: orders/{id}/events, read only. Opened only when the owner unfolds it.
 function OrderEvents({ orderId }) {
@@ -311,7 +313,7 @@ function OrderEvents({ orderId }) {
   if (err) return <div style={{fontSize:12,color:C.danger,padding:"6px 0"}}>주문 기록을 불러오지 못했어요 (읽기 권한이나 연결을 확인해 주세요)</div>;
   if (rows === null) return <div style={{fontSize:12,color:C.tLight,padding:"6px 0"}}>불러오는 중…</div>;
   if (!rows.length) return <div style={{fontSize:12,color:C.tLight,padding:"6px 0"}}>기록이 없어요 (예전 주문은 기록이 없을 수 있어요)</div>;
-  return <div style={{display:"flex",flexDirection:"column",gap:3}}>{rows.map(ev=>{const ms=toMs(ev.at);return <div key={ev.id} style={{fontSize:12,display:"flex",gap:8,flexWrap:"wrap"}}><span style={{color:C.tLight,minWidth:120}}>{ms?new Date(ms).toLocaleString("ko-KR"):""}</span><span style={{fontWeight:600}}>{ACTOR_KO[ev.actor]||ev.actor}</span><span>{EVENT_KO[ev.type]||ev.type}{ev.type==="setMethod"&&ev.detail?` (${METHOD_KO[ev.detail.from]} → ${METHOD_KO[ev.detail.to]})`:""}{ev.from&&ev.to&&ev.from!==ev.to?` (${STATUS[ev.from]?.label||ev.from} → ${STATUS[ev.to]?.label||ev.to})`:""}</span></div>;})}</div>;
+  return <div style={{display:"flex",flexDirection:"column",gap:3}}>{rows.map(ev=>{const ms=toMs(ev.at);return <div key={ev.id} style={{fontSize:12,display:"flex",gap:8,flexWrap:"wrap"}}><span style={{color:C.tLight,minWidth:120}}>{ms?new Date(ms).toLocaleString("ko-KR"):""}</span><span style={{fontWeight:600}}>{ACTOR_KO[ev.actor]||ev.actor}</span><span>{EVENT_KO[ev.type]||ev.type}{ev.type.startsWith("refund")&&ev.detail?` (${money(ev.detail.amount)} ${METHOD_LABEL[ev.detail.method]||""})`:""}{ev.type==="setMethod"&&ev.detail?` (${METHOD_KO[ev.detail.from]} → ${METHOD_KO[ev.detail.to]})`:""}{ev.from&&ev.to&&ev.from!==ev.to?` (${STATUS[ev.from]?.label||ev.from} → ${STATUS[ev.to]?.label||ev.to})`:""}</span></div>;})}</div>;
 }
 
 // Admin Component
@@ -377,7 +379,8 @@ export default function Admin() {
 
 function AdminDashboard({onLogout}) {
   const [tab,setTab]=useState("today");const [products,setProducts]=useState([]);const [orders,setOrders]=useState([]);const [promos,setPromos]=useState([]);const [categories,setCategories]=useState({});const [loaded,setLoaded]=useState(false);
-  const [showPF,setShowPF]=useState(false);const [editPid,setEditPid]=useState(null);const [pfInitial,setPfInitial]=useState(null);
+  const [showPF,setShowPF]=useState(false);const [refundFor,setRefundFor]=useState(null); // { id, amount?, reason?, skip? }
+  const [editPid,setEditPid]=useState(null);const [pfInitial,setPfInitial]=useState(null);
   const [showPrF,setShowPrF]=useState(false);const [editPrCode,setEditPrCode]=useState(null);const [showCatF,setShowCatF]=useState(false);const [catForm,setCatForm]=useState({id:"",nameKo:"",nameEn:""});const [editCatId,setEditCatId]=useState(null);
   const [oTab,setOTab]=useState("submitted");const [oMeth,setOMeth]=useState("all");const [openOrderId,setOpenOrderId]=useState(null);const [oSub,setOSub]=useState("list");const [packed,setPacked]=useState({});const [bulkIds,setBulkIds]=useState([]);const [ask,setAsk]=useState(null);const [msg,setMsg]=useState(null);const [trkMark,setTrkMark]=useState({});const [stockMark,setStockMark]=useState({});const [lowOnly,setLowOnly]=useState(false);const [showClean,setShowClean]=useState(false);const markTimers=useRef({});const wide=useWide();const [search,setSearch]=useState("");const [notif,setNotif]=useState("");const [notifErr,setNotifErr]=useState(false);const notiTimer=useRef(null);const [csvResult,setCsvResult]=useState(null);const [prf,setPrf]=useState({code:"",type:"percent",value:0,minOrder:0,active:true});
   const trackingTimers=useRef({});const stockTimers=useRef({});const pendingStock=useRef({});const busyIds=useRef({});const productsRef=useRef([]);
@@ -420,10 +423,11 @@ function AdminDashboard({onLogout}) {
     try{
       if(orderAction==="ship"&&trackingTimers.current[o._docId]){clearTimeout(trackingTimers.current[o._docId]);delete trackingTimers.current[o._docId];}
       const r=await runOrder(o,orderAction,payload);
-      if(!r.ok){noti(`${o.orderNum||"주문"} 처리 실패 — 변경되지 않았습니다. ${errKo(r.error)}`,true);return;}
+      if(!r.ok){noti(`${o.orderNum||"주문"} 처리 실패 — 변경되지 않았습니다. ${errKo(r.error)}`,true);return false;}
       const held=o.stockDeducted===true;
       const note=orderAction==="cancel"?(held?" · 재고 되돌림":" · 재고는 원래 잡혀 있지 않았어요"):orderAction==="confirm"&&o.stockDeducted===false?" · 재고를 새로 잡음":orderAction==="revive"?" · 재고를 다시 잡음":"";
       noti(`→ ${label}${note}`);
+      return true;
     }finally{delete busyIds.current[o._docId];}
   };
   const mark=(set,key,v,ms)=>{set(p=>({...p,[key]:v}));if(markTimers.current[key])clearTimeout(markTimers.current[key]);if(ms)markTimers.current[key]=setTimeout(()=>set(p=>{const n={...p};delete n[key];return n;}),ms);};
@@ -502,7 +506,8 @@ function AdminDashboard({onLogout}) {
   const deleteOrderNow=async o=>{if(busyIds.current[o._docId])return;busyIds.current[o._docId]=true;try{await adminDeleteOrder(o._docId);setOpenOrderId(null);noti(`${o.orderNum}: 완전히 삭제했어요`);}catch(e){noti(`${o.orderNum} 삭제 실패 — 삭제되지 않았습니다. ${errKo(e)}`,true);}finally{delete busyIds.current[o._docId];}};
   const askDelete=o=>setAsk({title:"완전 삭제할까요?",body:`${o.orderNum} · ${o.customer?.name||""} — 돈을 받지 않고 취소된 주문이라 삭제할 수 있어요. 보기 싫기만 하다면 “보관”을 추천해요.`,ok:"삭제 계속",cancel:"그만두기",danger:true,onOk:()=>{setAsk({title:"정말 삭제합니다",body:`${o.orderNum}을(를) 지우면 주문과 기록이 함께 사라지고 되돌릴 수 없어요.`,ok:"네, 완전 삭제",cancel:"그만두기",danger:true,onOk:()=>deleteOrderNow(o)});return {keep:true};}});
   const openNotice=(o,kind)=>{if(!noticeAllowed(o,kind)){noti(kind==="pay"?"입금 안내는 아직 입금 전인 주문에만 보낼 수 있어요":"발송 안내는 결제 확인 후 발송 전 주문에만 보낼 수 있어요",true);return;}setMsg({o,kind});};
-  const orderActions={saveNote:(o,v)=>adminSetNote(o._docId,v),archive:archiveOrder,askDelete,act:handleOrderAction,ask:setAsk,approve,askCancel,next:nextAct,copyLink,reissue:reissueAsk,trackingChange:handleTrackingUpdate,trkMark,openMsg:openNotice,renderEvents:o=><OrderEvents orderId={o._docId}/>};
+  const cancelRefund=async(o,refundId)=>{try{await adminApi("refundCancel",{orderId:o._docId,refundId});noti(`${o.orderNum}: 환불 기록을 취소했어요`);}catch(e){noti(`${o.orderNum} 환불 기록 취소 실패 — 바뀌지 않았습니다. ${errKo(e)}`,true);}};
+  const orderActions={openRefund:(o,init)=>setRefundFor({...init,id:o._docId}),cancelRefund,saveNote:(o,v)=>adminSetNote(o._docId,v),archive:archiveOrder,askDelete,act:handleOrderAction,ask:setAsk,approve,askCancel,next:nextAct,copyLink,reissue:reissueAsk,trackingChange:handleTrackingUpdate,trkMark,openMsg:openNotice,renderEvents:o=><OrderEvents orderId={o._docId}/>};
   // Several parcels: the usual "ship" action (tracking number + status) for each order, one after another. A failure on one order never stops the rest.
   const runBulkShip=async rows=>{const res={ok:[],fail:[]};for(const {o,trackingNum} of rows){if(busyIds.current[o._docId]){res.fail.push({orderNum:o.orderNum,why:"다른 처리 중이에요"});continue;}busyIds.current[o._docId]=true;try{if(trackingTimers.current[o._docId]){clearTimeout(trackingTimers.current[o._docId]);delete trackingTimers.current[o._docId];}const r=await runOrder(o,"ship",{trackingNum});if(r.ok)res.ok.push(o.orderNum);else res.fail.push({orderNum:o.orderNum,why:errKo(r.error)});}finally{delete busyIds.current[o._docId];}}return res;};
   const openBulk=ids=>{setBulkIds(ids);setOSub("bulk");};
@@ -714,6 +719,7 @@ function AdminDashboard({onLogout}) {
         {loaded&&tab==="more"&&<MoreView go={setTab} onLogout={onLogout} onTestMail={adminTestMail} orders={orders} now={now}/>}
       </div>
       {!wide&&<nav aria-label="메인 메뉴" style={{position:"fixed",left:0,right:0,bottom:0,zIndex:1000,display:"grid",gridTemplateColumns:"repeat(5,1fr)",background:"#FFF",borderTop:`1px solid ${C.border}`,paddingBottom:"env(safe-area-inset-bottom)"}}>{PHONE_TABS.map(t=>{const on=tab===t.k||(t.k==="more"&&(tab==="categories"||tab==="promos"));return <button key={t.k} onClick={()=>{if(t.k==="orders"&&tab!=="orders")setOSub("list");setTab(t.k);}} aria-current={on?"page":undefined} style={{position:"relative",background:"none",border:"none",minHeight:56,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:2,fontSize:11,fontWeight:600,color:on?C.primary:C.tLight,cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>{on&&<span style={{position:"absolute",top:0,left:"22%",right:"22%",height:3,background:C.primary,borderRadius:"0 0 3px 3px"}}/>}<span style={{fontSize:20,lineHeight:1}}>{t.i}</span>{t.l}{t.k==="today"&&submittedCount>0&&<span style={{position:"absolute",top:5,left:"calc(50% + 6px)",minWidth:18,height:18,borderRadius:9,background:C.danger,color:"#FFF",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 5px"}}>{submittedCount}</span>}</button>;})}</nav>}
+      {refundFor&&orders.some(o=>o._docId===refundFor.id)&&<RefundSheet key={refundFor.id} order={orders.find(o=>o._docId===refundFor.id)} init={refundFor} wide={wide} onClose={()=>setRefundFor(null)} onDone={m=>{setRefundFor(null);noti(m);}}/>}
       {ask&&<ConfirmSheet ask={ask} onClose={()=>setAsk(null)} wide={wide}/>}
       {msg&&<MessageSheet order={orders.find(x=>x._docId===msg.o._docId)||msg.o} kind={msg.kind} now={now} wide={wide} onClose={()=>setMsg(null)} send={args=>adminSendNotice(msg.o._docId,args)}/>}
       {undo&&<div role="status" style={{position:"fixed",left:"50%",transform:"translateX(-50%)",bottom:wide?24:76,maxWidth:"min(420px,calc(100vw - 24px))",width:"max-content",background:"#2C3E50",color:"#FFF",padding:"6px 8px 6px 16px",borderRadius:12,fontSize:13,fontWeight:600,zIndex:2000,boxShadow:"0 4px 20px rgba(0,0,0,.25)",display:"flex",alignItems:"center",gap:10}}><span>{undo.text}</span><button onClick={()=>{const f=undo.fn;setUndo(null);f();}} style={{minHeight:44,padding:"0 14px",background:"none",border:"1px solid rgba(255,255,255,.5)",borderRadius:8,color:"#FFF",fontWeight:700,fontFamily:"inherit",cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}}>되돌리기</button></div>}

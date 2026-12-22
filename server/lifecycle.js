@@ -10,6 +10,7 @@ import { getShipCost } from "../src/shipping.js";
 import { planStock } from "./stock.js";
 import { autoMailState } from "../src/autoMailRules.js";
 import { METHODS, CHANGEABLE, fulfillMethodOf, missingFor } from "../src/fulfill.js";
+import { activeRefunds } from "../src/refunds.js";
 
 export const PAY_WINDOW_MS = 86400000;
 export const MAX_OPEN_UNPAID = 2;
@@ -356,7 +357,8 @@ export const planAdmin = (order, action, payload, products, now) => {
 
 // The only order data a customer response may carry: no street address, ZIP, gate code, full phone, email,
 // Instagram ID, sender name, token, or the derived payment/fulfillment fields. Of the mail records it says one thing:
-// emailed, whether the order mail with the current link really went out.
+// emailed, whether the order mail with the current link really went out. Of a refund: amount, method and time of
+// the records that stand, never the reason or the typed note.
 export const publicView = (order, now) => {
   const expired = isExpired(order, now);
   const canPay = order.status === "pending_payment" && held(order) === "yes";
@@ -392,5 +394,6 @@ export const publicView = (order, now) => {
     canEdit: showPayInfo,
     canCancel: order.status === "pending_payment" && held(order) !== "unknown",
     emailed: autoMailState(order, "order", now) === "sent",
+    refunds: activeRefunds(order).map(r => ({ amount: r.amount, method: r.method, at: r.at })),
   };
 };

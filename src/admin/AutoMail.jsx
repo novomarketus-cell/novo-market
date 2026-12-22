@@ -7,10 +7,10 @@ import { Pill, LatePill, Sheet, useWide } from "./ui";
 import { fmtOrderAt } from "./adminLogic";
 import { errKo } from "../adminOrders";
 import { adminApi } from "../api";
-import { AUTO_TYPES, autoMailRows, autoMailProblems, autoMailState } from "../autoMailRules";
+import { AUTO_TYPES, autoMailRows, autoMailProblems, autoMailState, recordKey } from "../autoMailRules";
 
-const TYPE_KO = { order: "주문서", receipt: "영수증", shipped: "발송 알림", notFound: "입금 미확인", methodChanged: "방법 변경" };
-const BUTTON_KO = { order: "주문서 메일", receipt: "영수증 메일", shipped: "발송 메일", notFound: "입금 확인 요청 메일", methodChanged: "받는 방법 변경 메일" };
+const TYPE_KO = { order: "주문서", receipt: "영수증", shipped: "발송 알림", notFound: "입금 미확인", methodChanged: "방법 변경", refund: "환불" };
+const BUTTON_KO = { order: "주문서 메일", receipt: "영수증 메일", shipped: "발송 메일", notFound: "입금 확인 요청 메일", methodChanged: "받는 방법 변경 메일", refund: "환불 메일" };
 const STATE_KO = { failed: "자동 메일 실패", limit: "보내지 못함(한도)" };
 const ERR = {
   already_sent: "이미 보낸 메일이에요",
@@ -27,7 +27,7 @@ const alertText = { fontSize: 13, fontWeight: 600, color: C.danger, lineHeight: 
 // Sending mail cannot be taken back: the first tap asks, the second sends.
 // While a send runs the order's record says "sending": the button has to stay mounted through it (sending), or a
 // failure would come back to a fresh button and its reason would be lost.
-function SendButton({ order, type, again, sending, onStart, onSent }) {
+export function SendButton({ order, type, refundId, again, sending, onStart, onSent }) {
   const [step, setStep] = useState("idle"); // idle | confirm | busy | done
   const [err, setErr] = useState("");
   const tap = async () => {
@@ -36,7 +36,7 @@ function SendButton({ order, type, again, sending, onStart, onSent }) {
     setStep("busy");
     if (onStart) onStart();
     try {
-      const r = await adminApi("resendMail", { orderId: order._docId, type });
+      const r = await adminApi("resendMail", { orderId: order._docId, type, ...(refundId ? { refundId } : {}) });
       setStep("done");
       if (onSent) onSent(order, type, r);
     } catch (e) { setErr(mailErr(e)); setStep("idle"); }
@@ -76,22 +76,24 @@ export function AutoMailPill({ o, now }) {
   return states.map(s => <LatePill key={s}>✉️ {STATE_KO[s]}</LatePill>);
 }
 
+// One mail's record in words.
+export function mailLine(type, state, at, now) {
+  const name = BUTTON_KO[type];
+  if (state === "sent") return <span>✓ {name} 보냄 · {fmtOrderAt(at, now) || "시각 모름"}</span>;
+  if (state === "sending") return <span>⏳ {name} 보내는 중…</span>;
+  if (state) return <span style={{ color: C.danger, fontWeight: 600 }}>⚠️ {name} · {STATE_KO[state]}</span>;
+  return <span style={{ color: C.tLight }}>{name} · 보낸 기록 없음</span>;
+}
+
 // In the order's detail.
 export function AutoMailRows({ o, now }) {
   const rows = autoMailRows(o, now);
   if (!rows.length) return null;
-  const line = r => {
-    const name = BUTTON_KO[r.type];
-    if (r.state === "sent") return <span>✓ {name} 보냄 · {fmtOrderAt(r.at, now) || "시각 모름"}</span>;
-    if (r.state === "sending") return <span>⏳ {name} 보내는 중…</span>;
-    if (r.state) return <span style={{ color: C.danger, fontWeight: 600 }}>⚠️ {name} · {STATE_KO[r.state]}</span>;
-    return <span style={{ color: C.tLight }}>{name} · 보낸 기록 없음</span>;
-  };
   return <div>
     <div style={{ fontSize: 11, fontWeight: 700, color: C.tLight, marginBottom: 6, letterSpacing: ".03em" }}>자동 메일</div>
     <div style={{ background: "#F8F9FA", borderRadius: 10, padding: "8px 12px", fontSize: 13, display: "grid", gap: 8 }}>
       {rows.map(r => <div key={r.type} style={{ display: "grid", gap: 6 }}>
-        {line(r)}
+        {mailLine(r.type, r.state, r.at, now)}
         {(r.canSend || r.state === "sending") && <SendButton key={`${o._docId}-${r.type}`} order={o} type={r.type} again={!!r.state} sending={r.state === "sending"} />}
       </div>)}
     </div>
@@ -158,14 +160,16 @@ export default function AutoMailCard({ orders, now }) {
     finally { setBusy(false); }
   };
   // Rows sent from this list stay until they are sent: during the send the order's record is not a "problem".
-  const [started, setStarted] = useState({}); // "orderId-type" -> the state the row showed when it was tapped
+  const [started, setStarted] = useState({}); // "orderId-recordKey" -> the state the row showed when it was tapped
   const problems = (orders || []).flatMap(o => {
     const failing = autoMailProblems(o, now);
-    return AUTO_TYPES.map(type => {
-      const found = failing.find(p => p.type === type);
-      const kept = started[`${o._docId}-${type}`];
-      if (found) return { o, type, state: found.state };
-      return kept && autoMailState(o, type, now) !== "sent" ? { o, type, state: kept } : null;
+    const all = [...AUTO_TYPES.map(type => ({ type })), ...(o.refunds || []).map(r => ({ type: "refund", refundId: r.id }))];
+    return all.map(({ type, refundId }) => {
+      const key = `${o._docId}-${recordKey(type, refundId)}`;
+      const found = failing.find(p => p.type === type && p.refundId === refundId);
+      const kept = started[key];
+      if (found) return { o, type, refundId, key, state: found.state };
+      return kept && autoMailState(o, type, now, refundId) !== "sent" ? { o, type, refundId, key, state: kept } : null;
     }).filter(Boolean);
   });
   const on = !!(settings && settings.enabled);
@@ -173,7 +177,7 @@ export default function AutoMailCard({ orders, now }) {
     <div style={{ fontWeight: 600, fontSize: 14, display: "flex", gap: 10, alignItems: "center" }}><span>📨</span>손님 자동 메일
       <span style={{ marginLeft: "auto" }}>{settings && <Pill bg={on ? "#E8F0EB" : "#EEF0F3"} fg={on ? "#1E7D46" : "#6B7587"}>{on ? "켜짐" : "꺼짐"}</Pill>}</span>
     </div>
-    <div style={{ fontSize: 12, color: C.tLight, margin: "6px 0 10px", lineHeight: 1.6 }}>주문하면 주문서, 결제를 확인하면 영수증, 택배를 발송 처리하면(송장 번호가 있을 때) 발송 알림, ‘입금을 못 찾았어요’를 누르면 입금 확인 요청, 받는 방법을 바꾸면 변경 안내가 자동으로 가요. 송장 번호를 나중에 넣은 주문은 주문 상세에서 보내 주세요.</div>
+    <div style={{ fontSize: 12, color: C.tLight, margin: "6px 0 10px", lineHeight: 1.6 }}>주문하면 주문서, 결제를 확인하면 영수증, 택배를 발송 처리하면(송장 번호가 있을 때) 발송 알림, ‘입금을 못 찾았어요’를 누르면 입금 확인 요청, 받는 방법을 바꾸면 변경 안내, 환불을 기록하면 환불 안내가 자동으로 가요. 송장 번호를 나중에 넣은 주문은 주문 상세에서 보내 주세요.</div>
     {settings && !settings.ready && <div role="alert" style={{ ...alertText, marginBottom: 8 }}>⚠ 이메일 발송 설정(키)이 서버에 없어서 지금은 메일이 나가지 않아요.</div>}
     <div style={{ display: "flex", gap: 8 }}>
       <button role="switch" aria-checked={on} aria-label="자동 메일" onClick={toggle} disabled={busy || !settings} style={{ ...(on ? GHOST44 : BTN44), flex: 1, opacity: busy || !settings ? 0.6 : 1 }}>{!settings ? "불러오는 중…" : busy ? "바꾸는 중…" : on ? "자동 메일 끄기" : "자동 메일 켜기"}</button>
@@ -183,13 +187,13 @@ export default function AutoMailCard({ orders, now }) {
     <div style={{ marginTop: 14, fontSize: 13, fontWeight: 700 }}>보내지 못한 메일 {problems.length > 0 && <span style={{ color: C.danger }}>{problems.length}</span>}</div>
     {done && <div role="status" style={{ fontSize: 13, fontWeight: 600, color: "#1E7D46", marginTop: 6 }}>✓ {done}</div>}
     {problems.length === 0 && <div style={{ fontSize: 12, color: C.tLight, marginTop: 4 }}>없어요.</div>}
-    {problems.map(({ o, type, state }) => <div key={`${o._docId}-${type}`} style={{ borderTop: `1px solid ${C.border}`, padding: "10px 0 2px", marginTop: 8, display: "grid", gap: 6 }}>
+    {problems.map(({ o, type, refundId, key, state }) => <div key={key} style={{ borderTop: `1px solid ${C.border}`, padding: "10px 0 2px", marginTop: 8, display: "grid", gap: 6 }}>
       <div style={{ fontSize: 13, lineHeight: 1.5, overflowWrap: "anywhere" }}>
         <b>{(o.customer && o.customer.name) || "(이름 없음)"}</b> · {o.orderNum}
         <div style={{ color: C.danger, fontWeight: 600 }}>⚠️ {TYPE_KO[type]} · {STATE_KO[state]}</div>
       </div>
-      <SendButton order={o} type={type} again sending={autoMailState(o, type, now) === "sending"}
-        onStart={() => { setDone(""); setStarted(s => ({ ...s, [`${o._docId}-${type}`]: state })); }}
+      <SendButton order={o} type={type} refundId={refundId} again sending={autoMailState(o, type, now, refundId) === "sending"}
+        onStart={() => { setDone(""); setStarted(s => ({ ...s, [key]: state })); }}
         onSent={() => setDone(`${o.orderNum} ${BUTTON_KO[type]}을 보냈어요`)} />
     </div>)}
     {preview && <Preview onClose={close} />}

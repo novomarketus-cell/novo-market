@@ -40,6 +40,7 @@ export default function OrderView({ view, t, lang, ui, link, saved, paying, payE
         </div>
         <div style={{ ...NUM, fontSize: 40, marginTop: 6, color: cancelled ? C.light : C.ink, textDecoration: cancelled ? "line-through" : "none" }}>{fmt(view.total || 0)}</div>
         <div style={{ fontSize: 13.5, color: C.mid, marginTop: 10 }}>{t.orderNum} <span style={{ color: C.ink, fontWeight: 700 }}>{code}</span></div>
+        {(view.refunds || []).map((r, i) => <div key={i} style={{ fontSize: 13.5, fontWeight: 700, color: C.priD, marginTop: 6 }}>{t.ovRefund} {fmt(r.amount)} · {new Date(r.at).toLocaleDateString(lang === "en" ? "en-US" : "ko-KR", { timeZone: "America/Los_Angeles", month: "short", day: "numeric" })} · {r.method === "venmo" ? "Venmo" : "Zelle"}</div>)}
         {view.items.length > 0 && <div style={{ borderTop: "1px solid rgba(34,96,58,.14)", marginTop: 14, paddingTop: 10 }}>
           {view.items.map((it, i) => row(`${it.name} × ${it.qty}`, fmt(it.price * it.qty), null, false, i))}
           <div style={{ borderTop: "1px solid rgba(34,96,58,.14)", marginTop: 8, paddingTop: 8 }}>

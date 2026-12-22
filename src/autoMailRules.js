@@ -4,6 +4,7 @@
 // "notFound" and "methodChanged" (the owner changed how the order is handed over) can happen several times on one
 // order: order.notFoundAt / methodChangedAt marks the latest time, and the record's "for" says which time it was written for.
 import { CHANGEABLE, fulfillMethodOf } from "./fulfill.js";
+import { activeRefunds } from "./refunds.js";
 
 export const AUTO_TYPES = ["order", "receipt", "shipped", "notFound", "methodChanged"];
 // Mails about something that can happen again: the order field with the latest time it did.
@@ -26,7 +27,12 @@ export const trackUrl = num => {
       : `https://www.fedex.com/fedextrack/?trknbr=${n}`;
 };
 
-export const autoMailFits = (order, type) => {
+// Where a mail's record lives under order.autoMail. A refund mail ("refund", one per refund record) is not in
+// AUTO_TYPES: it is named by the refund's id.
+export const recordKey = (type, refundId) => (type === "refund" ? `refund_${refundId}` : type);
+
+export const autoMailFits = (order, type, refundId) => {
+  if (type === "refund") return activeRefunds(order).some(r => r.id === refundId);
   if (!order || !AUTO_TYPES.includes(type) || !STATUSES[type].includes(order.status)) return false;
   if (MARKS[type]) return order[MARKS[type]] != null;
   if (type !== "shipped") return true;
@@ -35,8 +41,8 @@ export const autoMailFits = (order, type) => {
 };
 
 // null (never tried) | "sent" | "sending" | "failed" | "limit"
-export const autoMailState = (order, type, now) => {
-  const r = order && order.autoMail && order.autoMail[type];
+export const autoMailState = (order, type, now, refundId) => {
+  const r = order && order.autoMail && order.autoMail[recordKey(type, refundId)];
   if (!r || (MARKS[type] && r.for !== order[MARKS[type]])) return null;
   // An order mail that went out before the link was reissued holds the old link: not sent for this one.
   if (type === "order" && r.state === "sent" && r.at < order.linkReissuedAt) return null;
@@ -44,10 +50,13 @@ export const autoMailState = (order, type, now) => {
   return r.state === "sent" || r.state === "limit" ? r.state : "failed";
 };
 
-// Mails that did not go out and can still be sent now.
-export const autoMailProblems = (order, now) => AUTO_TYPES
-  .map(type => ({ type, state: autoMailState(order, type, now) }))
-  .filter(p => (p.state === "failed" || p.state === "limit") && autoMailFits(order, p.type) && !!order.email);
+// Mails that did not go out and can still be sent now. Refund mails carry the refund's id.
+export const autoMailProblems = (order, now) => [
+  ...AUTO_TYPES.map(type => ({ type })),
+  ...activeRefunds(order).map(r => ({ type: "refund", refundId: r.id })),
+]
+  .map(p => ({ ...p, state: autoMailState(order, p.type, now, p.refundId) }))
+  .filter(p => (p.state === "failed" || p.state === "limit") && autoMailFits(order, p.type, p.refundId) && !!order.email);
 
 // The rows of an order's detail: every mail with a record, plus the one that belongs to the order's current step.
 export const autoMailRows = (order, now) => AUTO_TYPES.map(type => {
