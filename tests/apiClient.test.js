@@ -1,6 +1,6 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { orderApi, adminApi, ApiError, setAdminTokenSource } from "../src/api.js";
+import { orderApi, adminApi, ApiError, setAdminTokenSource, adminProductSave, adminProductHistory, adminProductRevert } from "../src/api.js";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; setAdminTokenSource(null); });
@@ -50,4 +50,19 @@ test("adminApi without a signed-in user rejects with unauthorized and sends noth
   const seen = fakeFetch(200, {});
   await assert.rejects(adminApi("stock", {}), e => e instanceof ApiError && e.code === "unauthorized");
   assert.equal(seen.length, 0);
+});
+
+test("product history wrappers post the agreed actions", async () => {
+  const seen = fakeFetch(200, {});
+  setAdminTokenSource(async () => "tok");
+  await adminProductSave("p1", { price: 2 });
+  await adminProductHistory({ productId: "p1", limit: 5 });
+  await adminProductHistory();
+  await adminProductRevert("c1");
+  assert.deepEqual(seen.map(s => JSON.parse(s.init.body)), [
+    { action: "productSave", productId: "p1", patch: { price: 2 } },
+    { action: "productHistory", productId: "p1", limit: 5 },
+    { action: "productHistory" },
+    { action: "productRevert", changeId: "c1" },
+  ]);
 });

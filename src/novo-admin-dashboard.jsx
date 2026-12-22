@@ -9,7 +9,7 @@ import {
   loginAdmin, logoutAdmin, subscribeAuth, getAdminClaims, getAdminIdToken,
 } from "./firebase";
 import { adminGate, loginErrorMessage } from "./adminGate";
-import { adminApi, setAdminTokenSource, adminSetNote, adminSendNotice, adminArchiveOrder, adminDeleteOrder, adminTestMail } from "./api";
+import { adminApi, setAdminTokenSource, adminSetNote, adminSendNotice, adminArchiveOrder, adminDeleteOrder, adminTestMail, adminProductSave, adminProductRevert, adminProductHistory } from "./api";
 import FramedImg from "./FramedImg";
 import { frameOf, frameFields, dragFrame, isDefaultFrame, resetFrame } from "./photoFrame";
 import { csvCell, csvRow, shippingCsv } from "./csv";
@@ -20,6 +20,9 @@ import TodayView from "./admin/TodayView";
 import { OrdersList, PackView, BulkShipView } from "./admin/OrdersView";
 import StockView from "./admin/StockView";
 import MoreView from "./admin/MoreView";
+import ProductQuickEdit from "./admin/ProductQuickEdit";
+import ProductHistory from "./admin/ProductHistory";
+import { prepTargets, infoPatch } from "./admin/productEdit";
 import { ConfirmSheet, MessageSheet, useWide } from "./admin/ui";
 import { salesSummary, laDay, nextStep, money, noticeAllowed, canDeleteProduct } from "./admin/adminLogic";
 import { errKo, skipReasonKo, toMs, holdsStock, isUnpaidHold, isOverdue, needsCleanup, cleanupKind, cleanupReason, heldByOrders, ageText, PAYMENT_KO, FULFILL_KO } from "./adminOrders";
@@ -122,6 +125,12 @@ function RelatedPicker({ ids, onChange, products, selfId }) {
   );
 }
 
+// Photos and options in the shape they are stored.
+const toMediaFields = media => (media||[]).filter(m=>m.url&&!m.url.startsWith("data:")).map(m=>({type:m.type||"image",url:m.url,alt:m.alt||"",...(m.poster?{poster:m.poster}:{}),...((m.type||"image")==="image"&&!isDefaultFrame(m)?frameFields(m):{})}));
+const toVariantFields = variants => (variants||[]).filter(v=>v.label&&String(v.price??"").trim()!=="").map(v=>({label:v.label,price:Number(v.price),stock:Number(v.stock)||0}));
+// A stored product in the shape the form saves it, to see which fields the owner changed.
+const formInfo = p => ({ ...p, image:p.image||"📦", media:toMediaFields(p.media), variants:toVariantFields(p.variants), category:p.category||"", price:Number(p.price)||0, sale:!!p.sale, salePrice:Number(p.salePrice)||0, active:p.active!==false, mixMatch:!!p.mixMatch, minQty:Number(p.minQty)||0, packStep:Number(p.packStep)||0, brand:p.brand||"", descKo:p.descKo||"", descEn:p.descEn||"", tags:p.tags||[], relatedIds:(p.relatedIds||[]).filter(Boolean).slice(0,8), tiered:(p.tiered||[]).map(t=>({qty:Number(t.qty),price:Number(t.price)})), ...toProductInfoFields(fromProductDoc(p)) });
+
 // ProductFormModal — 100% self-contained, own state/styles/saving
 function ProductFormModal({ initialData, initialCategories, editPid, liveProducts, onDone, onClose }) {
   const [pf, setPf] = useState({...initialData, ...fromProductDoc(initialData), price: initialData.price || "", stock: initialData.stock || "", salePrice: initialData.salePrice || ""});
@@ -171,8 +180,8 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
       let updatedMedia = [...(pf.media||[])];
       let failedUploads = 0;
       for (const {index,file} of pendingFiles) { try { const url = await uploadProductMedia(productId,file,index); if(updatedMedia[index]) updatedMedia[index]={...updatedMedia[index],url,fileName:file.name}; } catch(err){failedUploads++;console.error("Upload failed:",err);} }
-      const cleanMedia = updatedMedia.filter(m=>m.url&&!m.url.startsWith("data:")).map(m=>({type:m.type||"image",url:m.url,alt:m.alt||"",...(m.poster?{poster:m.poster}:{}),...((m.type||"image")==="image"&&!isDefaultFrame(m)?frameFields(m):{})}));
-      const cleanVariants = (pf.variants||[]).filter(v=>v.label&&String(v.price??"").trim()!=="").map(v=>({label:v.label,price:Number(v.price),stock:Number(v.stock)||0}));
+      const cleanMedia = toMediaFields(updatedMedia);
+      const cleanVariants = toVariantFields(pf.variants);
       // Stock numbers: an existing product's stock is changed only by the delta below (the server adds it to what is there now),
       // so the product write carries the CURRENT stock, not the number from when the form was opened. New products and new options keep what was typed.
       const typedStock = Number(pf.stock)||0;
@@ -184,12 +193,21 @@ function ProductFormModal({ initialData, initialCategories, editPid, liveProduct
       const writeStock = sameShape && !hasV ? (Number(live.stock)||0) : typedStock;
       const writeVariants = cleanVariants.map(v=>sameShape&&liveFlavor(v.label)?{...v,stock:Number(liveFlavor(v.label).stock)||0}:v);
       const data = { category:pf.category, brand:pf.brand||"", nameEn:pf.nameEn, nameKo:pf.nameKo, price:Number(pf.price)||0, stock:writeStock, image:pf.image||"📦", sale:pf.sale||false, salePrice:Number(pf.salePrice)||0, active:pf.active!==false, media:cleanMedia, tiered:(pf.tiered||[]).filter(t=>!(String(t.qty??"").trim()===""&&String(t.price??"").trim()==="")).map(t=>({qty:Number(t.qty),price:Number(t.price)})), mixMatch:!!pf.mixMatch, minQty:Number(pf.minQty)||0, packStep:Number(pf.packStep)||0, descKo:pf.descKo||"", descEn:pf.descEn||"", ...toProductInfoFields(pf), tags:pf.tags||[], relatedIds:(pf.relatedIds||[]).filter(id=>id&&id!==productId).slice(0,8), variants:writeVariants };
-      if (editPid) await updateProduct(editPid, data); else await addProduct({id:productId,...data});
+      // An existing product: what the owner changed goes through productSave, so it is in the history (the server keeps
+      // the stock as it is). Stock is written here only when options were turned on or off; otherwise it moves by the deltas below.
+      if (editPid) {
+        const patch = infoPatch(formInfo(initialData), data);
+        if (Object.keys(patch).length) await adminProductSave(editPid, patch);
+        if (!sameShape) {
+          try { await updateProduct(editPid, { stock: writeStock }); }
+          catch (err) { if (Object.keys(patch).length) throw new Error("정보는 저장됐지만 재고는 저장하지 못했습니다. " + (err && err.message || "")); throw err; }
+        }
+      } else await addProduct({id:productId,...data});
       const stockFails = [];
       for (const d of deltas) { try { await adminApi("stock", d); } catch(err) { stockFails.push(`${d.variant||"재고"}: ${errKo(err)}`); } }
       if (stockFails.length > 0) { onDone(`저장됨 · 하지만 재고 변경 ${stockFails.length}건은 반영되지 않았습니다 (${stockFails.join(" / ")}). 재고 관리에서 다시 맞춰 주세요`, true); setSaving(false); return; }
       onDone(failedUploads > 0 ? `저장됨 · 사진/영상 ${failedUploads}개는 올리지 못했습니다. 다시 올려 주세요` : editPid ? "수정 완료" : "추가 완료", failedUploads > 0);
-    } catch(err) { setMsg("저장 실패: 아무것도 저장되지 않았습니다. 인터넷 연결을 확인하고 다시 시도해 주세요. ("+(err&&err.message||"알 수 없는 오류")+")"); }
+    } catch(err) { setMsg(err&&err.name==="ApiError" ? "저장 실패: 아무것도 저장되지 않았습니다. "+errKo(err) : "저장 실패: 인터넷 연결을 확인하고 다시 시도해 주세요. ("+(err&&err.message||"알 수 없는 오류")+")"); }
     setSaving(false);
   };
   return (
@@ -361,11 +379,12 @@ function AdminDashboard({onLogout}) {
   const [oTab,setOTab]=useState("submitted");const [oMeth,setOMeth]=useState("all");const [openOrderId,setOpenOrderId]=useState(null);const [oSub,setOSub]=useState("list");const [packed,setPacked]=useState({});const [bulkIds,setBulkIds]=useState([]);const [ask,setAsk]=useState(null);const [msg,setMsg]=useState(null);const [trkMark,setTrkMark]=useState({});const [stockMark,setStockMark]=useState({});const [lowOnly,setLowOnly]=useState(false);const [showClean,setShowClean]=useState(false);const markTimers=useRef({});const wide=useWide();const [search,setSearch]=useState("");const [notif,setNotif]=useState("");const [notifErr,setNotifErr]=useState(false);const notiTimer=useRef(null);const [csvResult,setCsvResult]=useState(null);const [prf,setPrf]=useState({code:"",type:"percent",value:0,minOrder:0,active:true});
   const trackingTimers=useRef({});const stockTimers=useRef({});const pendingStock=useRef({});const busyIds=useRef({});const productsRef=useRef([]);
   const [now,setNow]=useState(Date.now());const [openEvents,setOpenEvents]=useState({});const [selOver,setSelOver]=useState({});const [bulkRes,setBulkRes]=useState(null);const [bulkBusy,setBulkBusy]=useState(false);
+  const [prepRes,setPrepRes]=useState(null);const [saveMarks,setSaveMarks]=useState({});const [histFor,setHistFor]=useState(null); // null = product list, "all" or a product id
   useEffect(()=>{setAdminTokenSource(getAdminIdToken);return()=>setAdminTokenSource(null);},[]);
   useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),60000);return()=>clearInterval(t);},[]);
   useEffect(()=>()=>{Object.values(trackingTimers.current).forEach(clearTimeout);Object.values(stockTimers.current).forEach(clearTimeout);Object.values(markTimers.current).forEach(clearTimeout);},[]);
   useEffect(()=>{productsRef.current=products;},[products]);
-  const [dragIdx,setDragIdx]=useState(null);const [dragOverIdx,setDragOverIdx]=useState(null);
+  const [noDrag,setNoDrag]=useState(false);const [dragIdx,setDragIdx]=useState(null);const [dragOverIdx,setDragOverIdx]=useState(null);
   const [pSearch,setPSearch]=useState("");const [pSort,setPSort]=useState("order");const [pCatFilter,setPCatFilter]=useState("all");const [pArch,setPArch]=useState(false);const [undo,setUndo]=useState(null);const undoTimer=useRef(null);
   
   useEffect(()=>{
@@ -416,7 +435,7 @@ function AdminDashboard({onLogout}) {
     setLocal(delta);mark(setStockMark,key,"saving");pendingStock.current[key]=(pendingStock.current[key]||0)+delta;
     if(stockTimers.current[key])clearTimeout(stockTimers.current[key]);
     stockTimers.current[key]=setTimeout(async()=>{const d=pendingStock.current[key];delete pendingStock.current[key];delete stockTimers.current[key];if(!d)return;
-      try{await adminApi("stock",{productId:pid,...(variant!=null?{variant}:{}),delta:d});mark(setStockMark,key,"saved",2500);}catch(e){setLocal(-d);mark(setStockMark,key,null,1);noti(`재고 변경 실패 — 변경되지 않았습니다. ${errKo(e)}`,true);}},500);
+      try{await adminApi("stock",{productId:pid,...(variant!=null?{variant}:{}),delta:d});mark(setStockMark,key,"saved",2500);}catch(e){setLocal(-d);mark(setStockMark,key,"err",6000);noti(`재고 변경 실패 — 변경되지 않았습니다. ${errKo(e)}`,true);}},500);
   };
   const handleSavePromo=async()=>{if(!prf.code){noti("코드를 입력하세요",true);return;}try{if(editPrCode)await updatePromo(prf.code,{...prf});else await addPromo({...prf});noti(editPrCode?"수정 완료":"추가 완료");setShowPrF(false);}catch(e){failMsg("프로모션 저장",e);}};
   // 트래킹 CSV: 한 번의 서버 호출로 보냅니다. 서버가 주문마다 현재 상태를 보고 정합니다.
@@ -484,6 +503,21 @@ function AdminDashboard({onLogout}) {
   // Several parcels: the usual "ship" action (tracking number + status) for each order, one after another. A failure on one order never stops the rest.
   const runBulkShip=async rows=>{const res={ok:[],fail:[]};for(const {o,trackingNum} of rows){if(busyIds.current[o._docId]){res.fail.push({orderNum:o.orderNum,why:"다른 처리 중이에요"});continue;}busyIds.current[o._docId]=true;try{if(trackingTimers.current[o._docId]){clearTimeout(trackingTimers.current[o._docId]);delete trackingTimers.current[o._docId];}const r=await runOrder(o,"ship",{trackingNum});if(r.ok)res.ok.push(o.orderNum);else res.fail.push({orderNum:o.orderNum,why:errKo(r.error)});}finally{delete busyIds.current[o._docId];}}return res;};
   const openBulk=ids=>{setBulkIds(ids);setOSub("bulk");};
+  // Several orders "start preparing": one question, then the usual server action for each order, one after another.
+  const askBulkPrep=(ids,done)=>{
+    const {go,skip}=prepTargets(orders,ids);if(!go.length){noti("준비를 시작할 수 있는(결제 확인) 주문이 없어요",true);return;}
+    setAsk({title:`${go.length}건 준비를 시작할까요?`,body:`${skip?`이미 준비 중인 ${skip}건은 그대로 둬요. `:""}한 건씩 차례로 처리해요. 잘못 눌러도 이전 단계로 되돌릴 수 있어요.`,ok:"네, 준비 시작",color:C.primary,onOk:async()=>{
+      const res={ok:[],fail:[]};
+      for(const o of go){if(busyIds.current[o._docId]){res.fail.push({orderNum:o.orderNum,why:"다른 처리 중이에요"});continue;}busyIds.current[o._docId]=true;try{const r=await runOrder(o,"prepare");if(r.ok)res.ok.push(o.orderNum);else res.fail.push({orderNum:o.orderNum,why:errKo(r.error)});}finally{delete busyIds.current[o._docId];}}
+      setPrepRes(res);done();
+    }});
+  };
+  // Price / sale price / on-sale switch in the product list: saved through productSave so the change is in the history.
+  const quickSave=async(p,patch)=>{
+    const key=`p:${p.id}`;mark(setSaveMarks,key,"saving");
+    try{await adminProductSave(p.id,patch);mark(setSaveMarks,key,"saved",3000);}
+    catch(e){mark(setSaveMarks,key,"err",8000);noti(`${p.nameKo||p.nameEn||p.id} 저장 실패 — 바뀌지 않았습니다. ${errKo(e)}`,true);}
+  };
   const goTo=({tab:t,orderId,sub,screen,low})=>{if(screen){setTab(screen);if(low!=null)setLowOnly(low);return;}setTab("orders");setOSub(sub||"list");setSearch("");setOMeth("all");if(t)setOTab(t);setOpenOrderId(orderId||null);};
   const getOrderDate=o=>{if(o.createdAt?.toDate)return o.createdAt.toDate().toLocaleDateString("ko-KR");if(o.createdAt)return new Date(o.createdAt).toLocaleDateString("ko-KR");return"";};
   const openProductForm=product=>{const init=product?{...product}:{id:`p${Date.now()}`,category:Object.keys(categories)[0]||"babyfood",brand:"",nameEn:"",nameKo:"",price:0,stock:0,image:"📦",sale:false,salePrice:0,active:true,media:[],tiered:[],descKo:"",descEn:"",tags:[],variants:[]};setPfInitial(init);setEditPid(product?product.id:null);setShowPF(true);};
@@ -518,6 +552,12 @@ function AdminDashboard({onLogout}) {
           <div style={{fontSize:13,marginBottom:bulkRes.fail.length?8:0}}>✓ 취소하고 재고 되돌림 {bulkRes.ok.length}건{bulkRes.fail.length>0&&` · ⚠ 실패 ${bulkRes.fail.length}건`}</div>
           {bulkRes.fail.length>0&&<div style={{background:C.dLight,borderRadius:8,padding:"8px 12px",fontSize:12,lineHeight:1.7}}>{bulkRes.fail.map((f,i)=><div key={i}>{f}</div>)}<div style={{color:C.tLight,marginTop:4}}>실패한 주문은 변경되지 않았습니다.</div></div>}
         </div>}
+        {prepRes&&<div role={prepRes.fail.length?"alert":"status"} style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:14,border:`1px solid ${C.border}`,borderLeft:`4px solid ${prepRes.fail.length?C.danger:C.success}`}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,marginBottom:6}}><div style={{fontWeight:700,fontSize:14}}>준비 시작 결과</div><button onClick={()=>setPrepRes(null)} aria-label="결과 닫기" style={{...BTNS,minHeight:44,background:"transparent",color:C.tLight,border:`1px solid ${C.border}`,flexShrink:0}}>✕ 닫기</button></div>
+          <div style={{fontSize:13}}>✓ 준비 시작 {prepRes.ok.length}건{prepRes.fail.length>0&&` · ⚠ 실패 ${prepRes.fail.length}건`}</div>
+          {prepRes.ok.length>0&&<div style={{fontSize:12,color:C.tLight,marginTop:4,overflowWrap:"anywhere"}}>{prepRes.ok.join(", ")}</div>}
+          {prepRes.fail.length>0&&<div style={{background:C.dLight,borderRadius:8,padding:"8px 12px",marginTop:8,fontSize:13,lineHeight:1.7}}>{prepRes.fail.map((f,i)=><div key={i}><b>{f.orderNum}</b> — {f.why}</div>)}<div style={{color:C.tLight}}>실패한 주문은 바뀌지 않았어요.</div></div>}
+        </div>}
         {(overdue.length>0||cleanup.length>0)&&oSub==="list"&&<button onClick={()=>setShowClean(v=>!v)} aria-expanded={showClean} style={{...BTN,minHeight:44,width:"100%",marginBottom:12,background:"#FFF",color:C.text,border:`1px solid ${overdue.length?C.danger+"88":C.warn+"88"}`,textAlign:"left",display:"flex",alignItems:"center",gap:8,fontSize:13}}><span style={{flex:1}}>{overdue.length>0&&`⏰ 재고 잡힌 채 입금 기한(24시간) 지남 ${overdue.length}건`}{overdue.length>0&&cleanup.length>0&&" · "}{cleanup.length>0&&`🧹 정리 필요 ${cleanup.length}건`}</span><span style={{color:C.tLight}}>{showClean?"닫기 ▴":"열기 ▾"}</span></button>}
         {showClean&&oSub==="list"&&<div className="novo-legacy">
         {overdue.length>0&&<div style={{background:"#FFF",borderRadius:12,padding:16,marginBottom:14,border:`1px solid ${C.danger}55`,borderLeft:`4px solid ${C.danger}`}}>
@@ -544,9 +584,10 @@ function AdminDashboard({onLogout}) {
         </div>}
         {oSub==="pack"&&<PackView orders={orders} now={now} packed={packed} setPacked={setPacked} onBack={()=>setOSub("list")} onBulk={openBulk}/>}
         {oSub==="bulk"&&<BulkShipView orders={orders} ids={bulkIds} onBack={()=>setOSub("list")} run={runBulkShip} ask={setAsk}/>}
-        {oSub==="list"&&<OrdersList orders={orders} now={now} tab={oTab} setTab={setOTab} meth={oMeth} setMeth={setOMeth} q={search} setQ={setSearch} openId={openOrderId} setOpenId={setOpenOrderId} a={orderActions} onPack={()=>setOSub("pack")} onBulk={openBulk}/>}</div>}
+        {oSub==="list"&&<OrdersList orders={orders} now={now} tab={oTab} setTab={setOTab} meth={oMeth} setMeth={setOMeth} q={search} setQ={setSearch} openId={openOrderId} setOpenId={setOpenOrderId} a={orderActions} onPack={()=>setOSub("pack")} onBulk={openBulk} onPrep={askBulkPrep}/>}</div>}
 
-        {loaded&&tab==="products"&&(()=>{
+        {loaded&&tab==="products"&&histFor&&<ProductHistory productId={histFor==="all"?null:histFor} products={products} onBack={()=>setHistFor(null)} ask={setAsk} load={adminProductHistory} revert={adminProductRevert}/>}
+        {loaded&&tab==="products"&&!histFor&&(()=>{
           const base=[...products].filter(p=>{
             if(!!p.archived!==pArch)return false;
             if(pCatFilter!=="all"&&p.category!==pCatFilter)return false;
@@ -579,7 +620,7 @@ function AdminDashboard({onLogout}) {
           return <div className="novo-legacy">
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
               <h2 style={{fontFamily:"'DM Serif Display',serif",fontSize:24,margin:0}}>{pArch?"🗂 보관한 제품":"🏷️ 제품 관리"}</h2>
-              <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button onClick={()=>{setPArch(v=>!v);setPSearch("");setPCatFilter("all");}} style={{...BTN,minHeight:44,background:"#FFF",color:C.text,border:`1px solid ${C.border}`}}>{pArch?"← 제품 목록":`🗂 보관함 ${products.filter(x=>x.archived).length}`}</button>{!pArch&&<button onClick={()=>openProductForm(null)} style={{...BTN,minHeight:44}}>+ 제품 추가</button>}</div>
+              <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button onClick={()=>{setPArch(v=>!v);setPSearch("");setPCatFilter("all");}} style={{...BTN,minHeight:44,background:"#FFF",color:C.text,border:`1px solid ${C.border}`}}>{pArch?"← 제품 목록":`🗂 보관함 ${products.filter(x=>x.archived).length}`}</button><button onClick={()=>setHistFor("all")} style={{...BTN,minHeight:44,background:"#FFF",color:C.text,border:`1px solid ${C.border}`}}>🕘 변경 기록</button>{!pArch&&<button onClick={()=>openProductForm(null)} style={{...BTN,minHeight:44}}>+ 제품 추가</button>}</div>
             </div>
             <div style={{display:"flex",gap:8,marginBottom:10,flexWrap:"wrap",alignItems:"center"}}>
               <input value={pSearch} onChange={e=>setPSearch(e.target.value)} placeholder="제품명, 브랜드 검색..." style={{...INP,maxWidth:220,padding:"8px 12px",fontSize:12}}/>
@@ -603,7 +644,7 @@ function AdminDashboard({onLogout}) {
             </div>}
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:12}}>
               {sorted.map((p,idx)=><div key={p.id}
-                draggable={!pArch&&pSort==="order"&&!pSearch&&pCatFilter==="all"}
+                draggable={!pArch&&pSort==="order"&&!pSearch&&pCatFilter==="all"&&!noDrag}
                 onDragStart={()=>{if(!pArch&&pSort==="order"&&!pSearch&&pCatFilter==="all")setDragIdx(idx);}}
                 onDragOver={e=>{e.preventDefault();if(dragOverIdx!==idx)setDragOverIdx(idx);}}
                 onDragLeave={()=>{if(dragOverIdx===idx)setDragOverIdx(null);}}
@@ -643,7 +684,9 @@ function AdminDashboard({onLogout}) {
                     {p.tags?.length>0&&<div style={{display:"flex",flexWrap:"wrap",gap:3,marginTop:4}}>{p.tags.map((tag,i)=><span key={i} style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:10,background:tag.color||"#EEE",color:tag.textColor||"#555"}}>{tag.label}</span>)}</div>}
                   </div>
                 </div>
-                <div style={{display:"flex",gap:6,marginTop:10,justifyContent:"flex-end"}}>
+                {!pArch&&<ProductQuickEdit p={p} ask={setAsk} save={quickSave} saveMark={saveMarks[`p:${p.id}`]} onStock={handleStockChange} stockMarks={stockMark} onDragLock={setNoDrag}/>}
+                <div style={{display:"flex",gap:6,marginTop:10,justifyContent:"flex-end",flexWrap:"wrap"}}>
+                  <button onClick={()=>setHistFor(p.id)} style={{...BTNS,minHeight:44,background:"#FFF",color:C.text,border:`1px solid ${C.border}`,marginRight:"auto"}}>🕘 기록</button>
                   {!pArch&&<button onClick={()=>openProductForm(p)} onMouseDown={e=>e.stopPropagation()} style={{...BTNS,minHeight:44,background:"#3498DB"}}>✏️ 수정</button>}
                   {pArch?<>
                     <button onClick={()=>archiveProduct(p,false)} onMouseDown={e=>e.stopPropagation()} style={{...BTNS,minHeight:44,background:C.primary}}>📤 복원</button>

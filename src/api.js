@@ -53,3 +53,7 @@ export const adminSendNotice = (orderId, { kind, method, body }) => adminApi("no
 export const adminArchiveOrder = (orderId, archived) => adminApi("archive", { orderId, archived: !!archived });
 export const adminDeleteOrder = orderId => adminApi("deleteOrder", { orderId });
 export const adminTestMail = () => adminApi("testMail");
+// Product change history: productSave records what changed, so it can be listed and reverted.
+export const adminProductSave = (productId, patch) => adminApi("productSave", { productId, patch });
+export const adminProductHistory = ({ productId, limit } = {}) => adminApi("productHistory", { ...(productId ? { productId } : {}), ...(limit ? { limit } : {}) });
+export const adminProductRevert = changeId => adminApi("productRevert", { changeId });

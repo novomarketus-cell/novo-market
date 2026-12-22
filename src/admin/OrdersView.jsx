@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { C, INP, BTN44, GHOST44 } from "./theme";
-import { Pill, LatePill } from "./ui";
+import { Pill, LatePill, useWide } from "./ui";
 import { noteOf, NOTE_MAX, noticesOf, lastNotice, noticeAllowed, noticeLine, canArchive, canDeleteOrder, hasAnyNotice, TABS, inTab, methodOk, matchOrder, byNewest, nextStep, addressLine, itemLabel, packTotals, parseTrackingPaste, isShip, isCookingStatus, isPayLate, isShipLate, iPaidAtMs, money, methodOf, fmtOrderAt } from "./adminLogic";
 import { toMs, ageText, errKo } from "../adminOrders";
 
@@ -120,7 +120,7 @@ function OrderCard({ o, now, a, open, onToggle, selMode, picked, onPick }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const late = isPayLate(o, now), sLate = isShipLate(o, now);
-  const canPick = selMode && isShip(o) && isCookingStatus(o);
+  const canPick = selMode && isCookingStatus(o);
   const stop = fn => e => { e.stopPropagation(); fn(); };
   return <div id={`o-${o._docId}`} style={{ ...card, marginBottom: 8, overflow: "hidden", borderColor: open ? C.primary : C.border, boxShadow: open ? "0 2px 10px rgba(45,90,61,.12)" : "none" }}>
     <div role="button" tabIndex={0} aria-expanded={open} onClick={canPick ? () => onPick(o._docId) : onToggle} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); (canPick ? () => onPick(o._docId) : onToggle)(); } }}
@@ -145,15 +145,20 @@ function OrderCard({ o, now, a, open, onToggle, selMode, picked, onPick }) {
 }
 
 // props: orders, now, tab/setTab, meth/setMeth, q/setQ, openId/setOpenId, a (actions), onPack(), onBulk(ids), children (old panels above the list)
-export function OrdersList({ orders, now, tab, setTab, meth, setMeth, q, setQ, openId, setOpenId, a, onPack, onBulk }) {
+export function OrdersList({ orders, now, tab, setTab, meth, setMeth, q, setQ, openId, setOpenId, a, onPack, onBulk, onPrep }) {
   const [selMode, setSelMode] = useState(false);
+  const barBottom = useWide() ? 8 : "calc(64px + env(safe-area-inset-bottom))"; // above the phone's bottom tab bar
   const [picked, setPicked] = useState({});
   const query = q.trim();
   const counts = Object.fromEntries(TABS.map(t => [t.k, orders.filter(o => inTab(o, t.k, now) && methodOk(o, meth)).length]));
   const rows = (query ? orders.filter(o => methodOk(o, meth) && matchOrder(o, query)) : orders.filter(o => inTab(o, tab, now) && methodOk(o, meth))).sort(byNewest);
   useEffect(() => { setSelMode(false); setPicked({}); }, [tab]);
   useEffect(() => { if (openId) { const el = document.getElementById(`o-${openId}`); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" }); } }, [openId, tab]);
-  const pickedIds = Object.keys(picked).filter(k => picked[k] && rows.some(o => o._docId === k));
+  const pickedRows = rows.filter(o => picked[o._docId] && isCookingStatus(o));
+  const pickedIds = pickedRows.map(o => o._docId);
+  const prepN = pickedRows.filter(o => o.status === "confirmed").length;
+  const shipIds = pickedRows.filter(isShip).map(o => o._docId);
+  const clearSel = () => { setSelMode(false); setPicked({}); };
   return <div>
     <div style={{ ...card, display: "flex", alignItems: "center", gap: 8, padding: "0 12px", minHeight: 48, borderRadius: 12 }}>
       <span aria-hidden="true">🔎</span>
@@ -166,15 +171,16 @@ export function OrdersList({ orders, now, tab, setTab, meth, setMeth, q, setQ, o
     <div style={{ marginBottom: 12 }}><Seg items={[["all", "전체"], ["ship", "📦 택배"], ["pickup", "🏪 픽업·배달"]]} value={meth} onChange={setMeth} /></div>
     {!query && tab === "arch" && <div style={{ fontSize: 12, color: C.tLight, margin: "0 4px 10px" }}>보관한 주문은 다른 탭에 안 보여요. 검색에는 나와요.</div>}
     {query && <div style={{ fontSize: 12, color: C.tLight, margin: "0 4px 10px" }}>모든 탭에서 “{query}” 검색 · {rows.length}건</div>}
-    {!query && tab === "ship" && <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-      <button onClick={onPack} style={{ ...GHOST44, flex: 1 }}>🧾 포장 목록</button>
+    {!query && (tab === "ship" || tab === "pickup") && <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+      {tab === "ship" && <button onClick={onPack} style={{ ...GHOST44, flex: 1 }}>🧾 포장 목록</button>}
       <button onClick={() => { setSelMode(!selMode); setPicked({}); }} style={{ ...GHOST44, flex: 1 }}>{selMode ? "선택 끝내기" : "☑️ 여러 건 선택"}</button>
     </div>}
     {!rows.length && <div style={{ textAlign: "center", color: C.tLight, padding: "30px 0", fontSize: 14, lineHeight: 1.7 }}>{query ? "찾는 주문이 없어요." : tab === "arch" ? "보관한 주문이 없어요. 끝난 주문은 ‘더보기 → 보관’으로 여기에 모아 둘 수 있어요." : <>이 탭에는 주문이 없어요.<br />할 일을 다 끝냈어요 👏</>}</div>}
     {rows.map(o => <OrderCard key={o._docId || o.orderNum} o={o} now={now} a={a} open={openId === o._docId} onToggle={() => setOpenId(openId === o._docId ? null : o._docId)} selMode={selMode} picked={!!picked[o._docId]} onPick={id => setPicked(p => ({ ...p, [id]: !p[id] }))} />)}
-    {selMode && <div style={{ position: "sticky", bottom: 8, background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14, padding: 10, display: "flex", gap: 8, alignItems: "center", boxShadow: "0 -4px 16px rgba(0,0,0,.08)", marginTop: 10 }}>
-      <b style={{ flex: 1 }}>{pickedIds.length}건 선택</b>
-      <button disabled={!pickedIds.length} onClick={() => onBulk(pickedIds)} style={{ ...BTN44, opacity: pickedIds.length ? 1 : 0.45 }}>한 번에 발송</button>
+    {selMode && <div style={{ position: "sticky", bottom: barBottom, background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14, padding: 10, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", boxShadow: "0 -4px 16px rgba(0,0,0,.08)", marginTop: 10 }}>
+      <b style={{ flex: 1, minWidth: 70 }}>{pickedIds.length}건 선택</b>
+      <button disabled={!prepN} onClick={() => onPrep(pickedIds, clearSel)} style={{ ...GHOST44, color: C.primary, borderColor: C.primary, opacity: prepN ? 1 : 0.45 }}>준비 시작{prepN ? ` ${prepN}` : ""}</button>
+      {(tab === "ship" || shipIds.length > 0) && <button disabled={!shipIds.length} onClick={() => onBulk(shipIds)} style={{ ...BTN44, opacity: shipIds.length ? 1 : 0.45 }}>한 번에 발송</button>}
     </div>}
     {selMode && <div style={{ fontSize: 12, color: C.tLight, margin: "6px 4px" }}>결제 승인은 일괄로 할 수 없어요. 한 건씩 확인해 주세요.</div>}
   </div>;
@@ -206,6 +212,7 @@ export function PackView({ orders, now, packed, setPacked, onBack, onBulk }) {
 
 // Several parcels at once: one tracking number per order (typed or pasted as "order number,tracking number"), one confirmation, then the usual ship action for each order, one after another.
 export function BulkShipView({ orders, ids, onBack, run, ask }) {
+  const barBottom = useWide() ? 8 : "calc(64px + env(safe-area-inset-bottom))";
   const os = ids.map(id => orders.find(o => o._docId === id)).filter(o => o && isShip(o) && isCookingStatus(o));
   const [trk, setTrk] = useState(() => Object.fromEntries(os.map(o => [o._docId, (o.trackingNum || "").trim()])));
   const [csv, setCsv] = useState("");
@@ -252,7 +259,7 @@ export function BulkShipView({ orders, ids, onBack, run, ask }) {
       <input value={trk[o._docId] || ""} onChange={e => setTrk(t => ({ ...t, [o._docId]: e.target.value }))} placeholder="송장번호" aria-label={`${o.orderNum} 송장번호`} style={{ ...INP, minHeight: 48, fontSize: 16 }} />
     </div>)}
     {!os.length && <div style={{ textAlign: "center", color: C.tLight, padding: 30 }}>발송할 택배 주문이 없어요.</div>}
-    <div style={{ position: "sticky", bottom: 8, background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14, padding: 10, display: "flex", gap: 8, alignItems: "center", boxShadow: "0 -4px 16px rgba(0,0,0,.08)", marginTop: 10 }}>
+    <div style={{ position: "sticky", bottom: barBottom, background: "#FFF", border: `1px solid ${C.border}`, borderRadius: 14, padding: 10, display: "flex", gap: 8, alignItems: "center", boxShadow: "0 -4px 16px rgba(0,0,0,.08)", marginTop: 10 }}>
       <b style={{ flex: 1 }}>송장 입력 {ready.length}/{os.length}건</b>
       <button onClick={go} disabled={!ready.length || busy} style={{ ...BTN44, background: "#7A4BB0", opacity: ready.length && !busy ? 1 : 0.45 }}>{busy ? "처리 중…" : "한 번에 발송"}</button>
     </div>
