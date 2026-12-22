@@ -199,3 +199,30 @@ test("lock: admin cannot change an order from the browser", async () => {
   await seedLock();
   await assertFails(updateDoc(doc(ROLES[ADMIN]().firestore(), "orders/o1"), { status: "confirmed" }));
 });
+
+// Bundle B (owner extras): the new fields need no rule change.
+test("bundle B: admin can archive a product from the browser (archived + active:false); other roles cannot", async () => {
+  await seedLock();
+  await assertSucceeds(updateDoc(doc(ROLES[ADMIN]().firestore(), "products/p1"), { archived: true, active: false }));
+  for (const role of Object.keys(ROLES).filter(r => r !== ADMIN))
+    await assertFails(updateDoc(doc(ROLES[role]().firestore(), "products/p1"), { archived: true, active: false }));
+});
+
+test("bundle B: adminNote, notices, archived and archivedAt on an order can only be written by the server, never from a browser", async () => {
+  await seedLock();
+  for (const role of Object.keys(ROLES)) {
+    const db = ROLES[role]().firestore();
+    for (const patch of [{ adminNote: "x" }, { notices: [{ kind: "pay", method: "copy", at: 1 }] }, { archived: true, archivedAt: 1 }])
+      await assertFails(updateDoc(doc(db, "orders/o1"), patch));
+  }
+});
+
+test("bundle B: the deleted-orders record is closed to every browser, admin included", async () => {
+  await seedLock();
+  await env.withSecurityRulesDisabled(async ctx => { await setDoc(doc(ctx.firestore(), "deletedOrders/d1"), { orderNum: "NM-1", status: "cancelled", at }); });
+  for (const role of Object.keys(ROLES)) {
+    const db = ROLES[role]().firestore();
+    await assertFails(getDoc(doc(db, "deletedOrders/d1")));
+    await assertFails(setDoc(doc(db, "deletedOrders/d2"), { x: 1 }));
+  }
+});
