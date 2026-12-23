@@ -16,7 +16,7 @@ import { productInfo, ageBadge } from "./productInfo";
 import { basePrice, unitPriceAt, lineUnitPrice, selectedTierQty, fillQty, pickVariant, bundlePrices, isUnpricedOption, hasUnpricedOption, isUnpricedLine } from "./pricing";
 import { minShortfall, packMismatch, packStepOf, lineStep, productQty, withLineQty, flavorRows, editShortfall, cartLineOf } from "./cart";
 import { productPath, productIdFromPath, orderPath, orderTokenFromPath, viewKey, viewFromEntry, planHistory } from "./viewNav";
-import { makeRequestId, keepRequestId, isEmail, createPayload, failKind, checkoutErrors, hasZip, firstErrorField } from "./orderForm";
+import { makeRequestId, keepRequestId, isEmail, createPayload, failKind, checkoutErrors, hasZip, firstErrorField, igHandleOf } from "./orderForm";
 import { salePercent, isSoldOut } from "./badges";
 import { getStore, loadJSON, saveJSON, dropKey, packCart, unpackCart, restoreCart, packInfo, unpackInfo, readLang, INFO_FIELDS, CART_KEY, INFO_KEY, LANG_KEY } from "./persist";
 
@@ -39,7 +39,7 @@ const englishOnly = v => v.replace(/[^\x20-\x7E]/g, "");
 const STORE = getStore();
 // Checkout details: only the fields persist.js lists (INFO_FIELDS) are read or written; the gate code is never kept.
 // Each stored value goes through the same rule as handleInfoChange, so it can't hold anything a typed value couldn't.
-const INFO_RULE = { email: v => englishOnly(v).replace(/\s/g, "").slice(0, 120), ig: v => englishOnly(v).replace(/\s/g, "").slice(0, 40), phone: formatPhone, state: v => englishOnly(v).toUpperCase().slice(0, 2), zip: v => v.replace(/\D/g, "").slice(0, 5), name: v => englishOnly(v).toUpperCase(), addr: v => englishOnly(v).toUpperCase(), addr2: v => englishOnly(v).toUpperCase().slice(0, 40), city: v => englishOnly(v).toUpperCase() };
+const INFO_RULE = { email: v => englishOnly(v).replace(/\s/g, "").slice(0, 120), ig: v => igHandleOf(englishOnly(v)).slice(0, 40), phone: formatPhone, state: v => englishOnly(v).toUpperCase().slice(0, 2), zip: v => v.replace(/\D/g, "").slice(0, 5), name: v => englishOnly(v).toUpperCase(), addr: v => englishOnly(v).toUpperCase(), addr2: v => englishOnly(v).toUpperCase().slice(0, 40), city: v => englishOnly(v).toUpperCase() };
 const BLANK_INFO = { name:"", phone:"", email:"", ig:"", addr:"", addr2:"", city:"", state:"", zip:"", gateCode:"" }; // the form's own fields; a field missing from storage stays empty
 const cleanInfo = i => ({ ...BLANK_INFO, ...Object.fromEntries(INFO_FIELDS.map(k => [k, (INFO_RULE[k] || englishOnly)(typeof i[k] === "string" ? i[k] : "")])) });
 const savedInfo = () => { const s = unpackInfo(loadJSON(STORE, INFO_KEY)); return s ? cleanInfo(s.info) : null; };
@@ -153,7 +153,7 @@ const T = {
     optNotReady:"This option isn't available yet", optSoon:"Not yet", optLineNote:"This option isn't available yet. Remove it to continue",
     optBlock:(name, label) => `${name} (${label}) isn't available yet. Please remove it`,
     cartChanged:"Your cart changed a little. Please check it.",
-    email:"Email", emailHint:"We use it to reach you about this order. Please type it carefully.", ig:"Instagram (optional)",
+    email:"Email", emailHint:"We use it to reach you about this order. Please type it carefully.", ig:"Instagram username (optional)", igHint:"The @ is already there. Type only your username.", eg:"e.g. ",
     confirmTitle:"Is your email and address right?", confirmAddr:"Shipping address", confirmGo:"Yes, place my order", confirmEdit:"Go back and edit",
     confirmNote:"We can't change the email or address after the order is placed.",
     eEmail:"Please enter a valid email address", eInput:"Please check what you entered and try again", eGeneric:"Something went wrong. Please try again.",
@@ -163,7 +163,7 @@ const T = {
     ePromoMin:min => `This code needs an order of ${min} or more`, eTotalChanged:n => `Prices changed. The new total is ${n}.`,
     eNotPayable:"This order can't take a payment notice right now. Here is its latest status.",
     stockLeft:n => `only ${n} left`, stockFix:"Please lower the quantity or remove it from your cart.",
-    pickMethod:"Choose Venmo or Zelle first", senderName:"Name on your Venmo or Zelle (optional)", senderPh:"JANE KIM", senderHint:"It helps us find your payment faster.",
+    pickMethod:"Choose Venmo or Zelle first", senderName:"Name on your Venmo or Zelle (optional)", senderPh:"e.g. JANE KIM", senderHint:"It helps us find your payment faster.",
     ovTitle:"Your order", ovLapsedTag:"Payment time over",
     ovDeadline:d => `Please send payment by ${d}. We'll hold your items until then.`, ovPackNote:"We start packing once your payment is confirmed", ovLapsed:"The payment time for this order has passed, so the items are no longer held. Please place a new order or message us on Instagram.",
     ovCancelled:"This order was cancelled. Please do not send payment.", ovPaidSub:"We'll start preparing once we confirm it.",
@@ -280,7 +280,7 @@ const T = {
     optNotReady:"준비 중인 옵션이에요", optSoon:"준비 중", optLineNote:"준비 중인 옵션이에요. 삭제하면 계속할 수 있어요",
     optBlock:(name, label) => `${name} (${label}): 준비 중인 옵션이라 주문할 수 없어요. 삭제해 주세요`,
     cartChanged:"장바구니가 일부 바뀌었어요. 확인해 주세요",
-    email:"이메일", emailHint:"이 주문 관련해서 연락드릴 때 써요. 정확히 입력해 주세요.", ig:"인스타그램 (선택)",
+    email:"이메일", emailHint:"이 주문 관련해서 연락드릴 때 써요. 정확히 입력해 주세요.", ig:"인스타그램 아이디 (선택)", igHint:"@는 이미 붙어 있어요. 아이디만 입력해 주세요.", eg:"예: ",
     confirmTitle:"이메일과 주소를 확인해 주세요", confirmAddr:"배송 주소", confirmGo:"맞아요, 주문할게요", confirmEdit:"돌아가서 고칠게요",
     confirmNote:"주문한 뒤에는 이메일과 주소를 바꿀 수 없어요.",
     eEmail:"이메일 주소를 정확히 입력해 주세요", eInput:"입력한 내용을 확인하고 다시 시도해 주세요", eGeneric:"문제가 생겼어요. 다시 시도해 주세요.",
@@ -290,7 +290,7 @@ const T = {
     ePromoMin:min => `${min} 이상 주문할 때 쓸 수 있는 코드예요`, eTotalChanged:n => `가격이 바뀌었어요. 새 합계는 ${n}이에요.`,
     eNotPayable:"지금은 이 주문에 송금 알림을 보낼 수 없어요. 최신 상태를 보여 드릴게요.",
     stockLeft:n => `${n}개만 남았어요`, stockFix:"수량을 줄이거나 장바구니에서 빼 주세요.",
-    pickMethod:"Venmo와 Zelle 중에서 먼저 골라 주세요", senderName:"Venmo·Zelle에 표시되는 이름 (선택)", senderPh:"JANE KIM", senderHint:"입금을 더 빨리 찾는 데 도움이 돼요.",
+    pickMethod:"Venmo와 Zelle 중에서 먼저 골라 주세요", senderName:"Venmo·Zelle에 표시되는 이름 (선택)", senderPh:"예: JANE KIM", senderHint:"입금을 더 빨리 찾는 데 도움이 돼요.",
     ovTitle:"내 주문", ovLapsedTag:"입금 기한 지남",
     ovDeadline:d => `${d}까지 송금해 주세요. 그때까지 상품을 잡아 둘게요.`, ovPackNote:"송금이 확인되면 포장을 시작해요", ovLapsed:"입금 기한이 지나서 상품 확보가 풀렸어요. 새로 주문하거나 인스타그램으로 문의해 주세요.",
     ovCancelled:"이 주문은 취소됐어요. 송금하지 마세요.", ovPaidSub:"확인하는 대로 준비를 시작해요.",
@@ -757,6 +757,7 @@ function Shop({ preview }) {
     else if (key === "name" || key === "addr" || key === "city") setInfo(p => ({ ...p, [key]: englishOnly(val).toUpperCase() }));
     else if (key === "addr2") setInfo(p => ({ ...p, addr2: INFO_RULE.addr2(val) }));
     else if (key === "gateCode") setInfo(p => ({ ...p, gateCode: englishOnly(val) }));
+    else if (key === "ig") setInfo(p => ({ ...p, ig: igHandleOf(englishOnly(val)) }));
     else setInfo(p => ({ ...p, [key]: englishOnly(val) }));
   };
 
@@ -1738,12 +1739,26 @@ function Shop({ preview }) {
   const formErrs = checkoutErrors(info, deliveryMethod);
   const field = (k, label, ph, ac, type) => {
     const err = tried && formErrs[k] ? t[ERR_KEY[k]] : null;
+    const ig = k === "ig"; // the box shows a fixed "@"; the value never holds it
+    // the state and ZIP boxes are too narrow on a phone for "e.g." in front of the example
+    const example = k === "state" || k === "zip" ? ph : t.eg + ph;
+    const input = (
+        <input id={`f-${k}`} className="nv-inp" style={{ ...INP, ...(ig ? { paddingLeft: 36 } : {}), ...(err ? { boxShadow: `inset 0 0 0 1.5px ${C.danger}` } : {}) }} value={info[k]} onChange={e => handleInfoChange(k, e.target.value)} placeholder={example}
+          type={type || (k === "phone" ? "tel" : "text")} inputMode={k === "zip" ? "numeric" : k === "phone" ? "tel" : k === "email" ? "email" : undefined} autoComplete={ac}
+          {...(ig ? { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } : {})}
+          aria-invalid={err ? true : undefined} aria-describedby={ig ? "f-ig-hint" : err ? `f-${k}-err` : undefined} />
+    );
     return (
       <div style={{ marginBottom: 12, minWidth: 0 }}>
         <label style={LBL} htmlFor={`f-${k}`}>{label}</label>
-        <input id={`f-${k}`} className="nv-inp" style={{ ...INP, ...(err ? { boxShadow: `inset 0 0 0 1.5px ${C.danger}` } : {}) }} value={info[k]} onChange={e => handleInfoChange(k, e.target.value)} placeholder={ph}
-          type={type || (k === "phone" ? "tel" : "text")} inputMode={k === "zip" ? "numeric" : k === "phone" ? "tel" : k === "email" ? "email" : undefined} autoComplete={ac}
-          aria-invalid={err ? true : undefined} aria-describedby={err ? `f-${k}-err` : undefined} />
+        {ig ? (
+          <div style={{ position: "relative" }}>
+            {input}
+            {/* lets clicks through, so pressing the "@" focuses the box */}
+            <span aria-hidden="true" style={{ position: "absolute", left: 17, top: 0, bottom: 0, display: "flex", alignItems: "center", fontSize: 16, color: C.mid, pointerEvents: "none" }}>@</span>
+            <span id="f-ig-hint" hidden>{t.igHint}</span>
+          </div>
+        ) : input}
         {err && <div id={`f-${k}-err`} role="alert" style={{ fontSize: 12.5, fontWeight: 600, color: C.danger, margin: "6px 2px 0", lineHeight: 1.45 }}>{err}</div>}
       </div>
     );
@@ -1793,7 +1808,7 @@ function Shop({ preview }) {
             {field("phone", t.phone, "(714) 555-0100", "tel")}
             {field("email", t.email, "jane@example.com", "email", "email")}
             <div style={{ fontSize: 12.5, color: C.mid, margin: "-6px 2px 12px", lineHeight: 1.5 }}>{t.emailHint}</div>
-            {field("ig", t.ig, "@jane.kim", "off")}
+            {field("ig", t.ig, "jane.kim", "off")}
             {deliveryMethod !== "buena_park" && (
               <>
                 <div style={{ ...NOTE, margin: "4px 0 12px" }}>{deliveryMethod === "irvine_pickup" ? t.ipWhy : t.addrWarn}</div>
@@ -1801,7 +1816,7 @@ function Shop({ preview }) {
                 {zipRow && field("addr2", t.addr2, "APT 204", "address-line2")}
                 {deliveryMethod === "irvine" && field("gateCode", t.gateCode, "#1234", "off")}
                 <div style={{ display: "grid", gridTemplateColumns: zipRow ? "2fr 1fr 1.3fr" : "2fr 1fr", gap: 8 }}>
-                  {field("city", t.city, "LOS ANGELES", "address-level2")}
+                  {field("city", t.city, "ANAHEIM", "address-level2")}
                   {field("state", t.state, "CA", "address-level1")}
                   {zipRow && field("zip", t.zipShort, "90001", "postal-code")}
                 </div>

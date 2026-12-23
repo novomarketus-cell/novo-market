@@ -40,7 +40,12 @@
   --novo-line: #E5E5EA;
   --novo-fill: #F5F5F7;
   --novo-sale: #CF3B4C;
+  --novo-ph: #A1A1A6;
 }
+
+/* Example text in empty boxes (shop and admin): clearly lighter than typed text, so it doesn't look filled in.
+ * Every box that shows one also has a label. opacity: Firefox dims placeholders further by itself. */
+::placeholder { color: var(--novo-ph); opacity: 1; }
 
 * { box-sizing: border-box; }
 

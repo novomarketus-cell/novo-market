@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { makeRequestId, keepRequestId, isEmail, createPayload, failKind } from "../src/orderForm.js";
+import { makeRequestId, keepRequestId, isEmail, createPayload, failKind, igHandleOf } from "../src/orderForm.js";
 
 const OK_ID = /^[A-Za-z0-9-]{16,64}$/;
 const info = { name: "JANE KIM", phone: "(714) 555-0100", email: " Jane@Example.com ", ig: "jane.kim", addr: "1 MAIN ST", city: "IRVINE", state: "CA", zip: "92618", gateCode: "#1", payId: "@x" };
@@ -91,4 +91,30 @@ test("addr2 goes in the payload for shipping only when typed, and a different ap
   const p = { ...withApt, deliveryMethod: "buena_park" };
   const b = keepRequestId(null, createPayload(p), make);
   assert.equal(keepRequestId(b, createPayload({ ...p, info: { ...info, addr2: "APT 9" } }), make).id, b.id);
+});
+
+test("igHandleOf keeps only the Instagram username", () => {
+  const cases = [
+    ["jane.kim", "jane.kim"], ["jane_kim99", "jane_kim99"], ["", ""],
+    ["@", ""], ["@jane.kim", "jane.kim"], ["@@jane.kim", "jane.kim"], [" @ jane.kim ", "jane.kim"],
+    ["https://www.instagram.com/jane.kim", "jane.kim"],
+    ["https://www.instagram.com/jane.kim/", "jane.kim"],
+    ["https://instagram.com/jane.kim?igsh=MWQ1ZGUxMzBkMA==", "jane.kim"],
+    ["https://www.instagram.com/jane.kim/?utm_source=qr&hl=ko", "jane.kim"],
+    ["instagram.com/jane.kim#x", "jane.kim"], ["WWW.INSTAGRAM.COM/jane.kim/", "jane.kim"],
+    ["https://m.instagram.com/@jane.kim", "jane.kim"], ["http://instagr.am/jane.kim", "jane.kim"],
+    ["https://www.instagram.com/_u/jane.kim/", "jane.kim"],
+    ["https://www.instagram.com/stories/jane.kim/3141592/", "jane.kim"],
+    ["https://www.instagram.com/p/Cx12abc/", ""], ["https://www.instagram.com/reel/Cx12abc/", ""],
+    ["https://www.instagram.com/", ""], [undefined, ""], [null, ""],
+  ];
+  for (const [input, want] of cases) assert.equal(igHandleOf(input), want, String(input));
+});
+
+test("igHandleOf leaves a link typed one key at a time as just the username", () => {
+  for (const full of ["@jane.kim", "https://www.instagram.com/jane.kim", "instagram.com/jane.kim/"]) {
+    let box = "";
+    for (const ch of full) box = igHandleOf(box + ch);
+    assert.equal(box, "jane.kim", full);
+  }
 });

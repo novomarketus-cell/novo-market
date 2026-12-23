@@ -20,6 +20,19 @@ export const makeRequestId = (c = globalThis.crypto) => {
 // The same rule as the server's (server/lifecycle.js cleanInput).
 export const isEmail = v => { const e = typeof v === "string" ? v.trim() : ""; return e.length > 0 && e.length <= 120 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e); };
 
+// What the Instagram box keeps: the username only. The "@" is drawn beside the box, so a typed or pasted "@", spaces,
+// and a pasted profile link (instagram.com/name, with any slash or query) are cut down to the name. It runs on every
+// key press too, so a half-typed "https://..." is left alone until the domain is complete.
+export const igHandleOf = value => {
+  let v = String(value || "").replace(/\s/g, "");
+  const link = v.match(/(?:instagram\.com|instagr\.am)\/(.*)$/i);
+  if (link) {
+    const [first, second = ""] = link[1].split(/[?#]/)[0].split("/");
+    v = /^(_u|stories)$/i.test(first) ? second : /^(p|reels?|tv|explore)$/i.test(first) ? "" : first;
+  } else if (!/^https?:/i.test(v)) v = v.split(/[/?#]/)[0];
+  return v.replace(/^@+/, "");
+};
+
 // The methods whose form has an apt line and a ZIP box.
 export const hasZip = method => method === "delivery" || method === "irvine_pickup";
 const hasApt = hasZip;
